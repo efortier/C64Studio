@@ -103,6 +103,9 @@ namespace RetroDevStudio.Undo
       // They also flip the sprite↔marker value linkage the Create-marker
       // button reflects (undo of a create re-enables it, redo re-greys).
       MapEditor.UpdateSpritePanelControlsState();
+      // And the link navigation arrows: the restored list has other IDs and
+      // links, and fresh marker instances the selection no longer points at.
+      MapEditor.UpdateMarkerNavigationButtonsEnabled();
     }
   }
 }

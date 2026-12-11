@@ -778,7 +778,7 @@ namespace TestProject
       foreach ( var chunk in chunks )
       {
         rebuilt.Add( chunk.Type == FileChunkConstants.MAP_PROJECT_DATA
-                     ? TruncateSubChunk( chunk, FileChunkConstants.MAP_ENTITY_TYPES, 1 )
+                     ? TruncateSubChunk( chunk, FileChunkConstants.MAP_ENTITY_TYPES, 1 + 4 )   // the preview byte and the property-value count (4 bytes) after it
                      : chunk );
       }
       var reloaded = new MapProject();

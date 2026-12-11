@@ -139,6 +139,14 @@
     // per definition in list order; append-only with guarded reads. Absent =
     // no definitions (fully back-compat; older builds skip it).
     public const ushort    MAP_CUSTOM_EXPORT              = 0x1354;
+    // Entity archetype property definition (MapProject.EntityProperty):
+    // [i32 ID][u8 Kind: 0 bool, 1 byte, 2 word][utf8 Name][utf8 ExportSymbol]
+    // [utf8 Description], utf8 as in MAP_CUSTOM_EXPORT. Sub-chunk of
+    // MAP_PROJECT_DATA, one per property in schema (= export) order;
+    // append-only with guarded reads. Absent = no properties. Each type's
+    // VALUES are appended to its MAP_ENTITY_TYPES chunk (count + ID/value
+    // pairs).
+    public const ushort    MAP_ENTITY_PROPERTY            = 0x1355;
 
     public const ushort    CHARSET_PROJECT                = 0x1340;
     public const ushort    CHARSET_INFO                   = 0x1341;

@@ -208,7 +208,7 @@ namespace TestProject
         Assert.AreSame( file.Map, file.Layout.Maps[0].Map );
         Assert.AreEqual( 0, file.Layout.Maps[0].ExportIndex );
         Assert.AreEqual( 11, file.Layout.MarkerStride );
-        Assert.AreEqual( 9, file.Layout.EntityStride );
+        Assert.AreEqual( 11, file.Layout.EntityStride );
         Assert.AreEqual( file.Data.ByteAt( HDR_TILE_COUNT ), file.Layout.TileCount );
         Assert.AreEqual( file.Data.UInt16At( HDR_CHARSET_DIRECTORY ), file.Layout.CharsetDirectoryOffset );
       }
@@ -303,7 +303,7 @@ namespace TestProject
         {
           var rec = layout.Entities[i];
           Assert.AreEqual( i, rec.Index );
-          Assert.AreEqual( layout.EntitiesOffset + i * 9, rec.Offset );
+          Assert.AreEqual( layout.EntitiesOffset + i * 11, rec.Offset );
           Assert.AreEqual( data.ByteAt( rec.Offset + 0 ), rec.Index, "index byte " + i );
           Assert.AreEqual( data.ByteAt( rec.Offset + 1 ), rec.Tag, "tag " + i );
           Assert.AreEqual( data.ByteAt( rec.Offset + 2 ), rec.Entity.X, "x " + i );

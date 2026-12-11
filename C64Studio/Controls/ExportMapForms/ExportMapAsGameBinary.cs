@@ -1050,6 +1050,9 @@ namespace RetroDevStudio.Controls
       int startMapIndex = buf.ByteAt( 0x03 );
       int entityStride = buf.ByteAt( 0x2E );
       int mapStringCount = buf.ByteAt( 0x35 );
+      // Archetype property records the entity records point at: offset -> the
+      // tag of a pointing entity (named below, after the map strings).
+      var propertyRecordTags = new SortedDictionary<int, byte>();
 
       var sb = new StringBuilder();
       sb.AppendLine( "Exported " + buf.Length + " bytes to " + targetPath );
@@ -1357,7 +1360,7 @@ namespace RetroDevStudio.Controls
               {
                 int eAddr = entitiesAddr + ek * entityStride;
                 int eFilePos = eAddr - ba;
-                // Current layout (stride 9): index, tag, x, y, tile, value1, value2, enabled, triggered
+                // Current layout (stride 11): index, tag, x, y, tile, value1, value2, enabled, triggered, props_lo, props_hi
                 string line = "  $" + eAddr.ToString( "X4" ) + ": index=" + buf.ByteAt( eFilePos )
                             + " tag=" + HexByte( buf.ByteAt( eFilePos + 1 ) )
                             + " x=" + buf.ByteAt( eFilePos + 2 )
@@ -1372,6 +1375,16 @@ namespace RetroDevStudio.Controls
                   line += " enabled=" + buf.ByteAt( eFilePos + 7 );
                 if ( entityStride >= 9 )
                   line += " triggered=" + buf.ByteAt( eFilePos + 8 );
+                if ( entityStride >= 11 )
+                {
+                  int propsAddr = buf.ByteAt( eFilePos + 9 ) | ( buf.ByteAt( eFilePos + 10 ) << 8 );
+                  line += " props=$" + propsAddr.ToString( "X4" );
+                  if ( ( propsAddr != 0 )
+                  &&   ( !propertyRecordTags.ContainsKey( propsAddr ) ) )
+                  {
+                    propertyRecordTags[propsAddr] = buf.ByteAt( eFilePos + 1 );
+                  }
+                }
                 sb.AppendLine( line );
               }
             }
@@ -1578,6 +1591,46 @@ namespace RetroDevStudio.Controls
           }
           sb.AppendLine();
         }
+      }
+
+      // --- ENTITY ARCHETYPE PROPERTY RECORDS — one per entity type placed in the file, at the end. ---
+      if ( ( project != null )
+      &&   ( propertyRecordTags.Count > 0 ) )
+      {
+        int recordSize;
+        var fields = project.EntityPropertyLayout( out recordSize );
+        sb.AppendLine( "--- ENTITY ARCHETYPE PROPERTIES (" + propertyRecordTags.Count + " record(s) x " + recordSize + " bytes) ---" );
+        foreach ( var pair in propertyRecordTags )
+        {
+          var type = project.EntityTypes.Find( t => t.TagID == pair.Value );
+          sb.AppendLine( "$" + pair.Key.ToString( "X4" ) + ": " + ( ( type != null ) ? "'" + type.Name + "'" : "unknown type" )
+                       + " (tag " + HexByte( pair.Value ) + ")  " + HexBytes( buf, pair.Key - ba, Math.Min( recordSize, 24 ) )
+                       + ( recordSize > 24 ? " ..." : "" ) );
+          foreach ( var field in fields )
+          {
+            int filePos = pair.Key - ba + field.Offset;
+            if ( ( filePos < 0 )
+            ||   ( filePos + field.Size > buf.Length ) )
+            {
+              continue;
+            }
+            string value;
+            if ( field.BitMask != 0 )
+            {
+              value = ( ( buf.ByteAt( filePos ) & field.BitMask ) != 0 ) ? "true" : "false";
+            }
+            else if ( field.Size == 2 )
+            {
+              value = ( buf.ByteAt( filePos ) | ( buf.ByteAt( filePos + 1 ) << 8 ) ).ToString();
+            }
+            else
+            {
+              value = buf.ByteAt( filePos ).ToString();
+            }
+            sb.AppendLine( "  +$" + field.Offset.ToString( "X2" ) + " " + field.Property.Name + " = " + value );
+          }
+        }
+        sb.AppendLine();
       }
 
       sb.AppendLine( "--- END (total " + buf.Length + " bytes, " + Addr( baseAddr, 0 ) + " - " + Addr( baseAddr, (int)buf.Length - 1 ) + ") ---" );

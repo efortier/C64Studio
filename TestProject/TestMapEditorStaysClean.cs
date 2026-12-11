@@ -7,6 +7,7 @@ using System.Windows.Forms;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using RetroDevStudio.Formats;
 using StudioCore = studio::RetroDevStudio.StudioCore;
+using StudioMapProject = studio::RetroDevStudio.Formats.MapProject;
 using MapEditor = studio::RetroDevStudio.Documents.MapEditor;
 
 
@@ -17,7 +18,8 @@ namespace TestProject
   /// Looking around must never mark a map project modified: opening it (and
   /// creating its window handles, as showing the tab does), switching maps
   /// with the map dropdown and flipping through the tabs all leave the
-  /// document clean. Runs a REAL MapEditor so every event handler that a
+  /// document clean, and so does following marker links with the navigation
+  /// arrows. Runs a REAL MapEditor so every event handler that a
   /// programmatic populate triggers is exercised.
   /// </summary>
   [TestClass]
@@ -38,7 +40,13 @@ namespace TestProject
 
     private static object Field( object Owner, string Name )
     {
-      var field = Owner.GetType().GetField( Name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public );
+      // Walks up the base types, so a private MapEditor field is also found
+      // on an editor class a test derives from it.
+      FieldInfo field = null;
+      for ( var type = Owner.GetType(); ( field == null ) && ( type != null ); type = type.BaseType )
+      {
+        field = type.GetField( Name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public );
+      }
       Assert.IsNotNull( field, "MapEditor field '" + Name + "' not found" );
       return field.GetValue( Owner );
     }
@@ -280,6 +288,109 @@ namespace TestProject
           DeleteProjectFiles( path );
         }
       } );
+    }
+
+
+
+    [TestMethod]
+    public void TestFollowingMarkerLinksLeavesTheProjectUnmodified()
+    {
+      StudioTestHost.RunOnSta( () =>
+      {
+        // A chain Door (ID 1) -> Exit (ID 2) -> Door (ID 3) and a second way
+        // into the Exit (ID 4): following it flips the toolbar's marker type
+        // combo, its color combo and every value spinner - none of which may
+        // write back - and the left arrow has to ask which marker to go to.
+        var project = BuildProject();
+        var alpha = project.Maps[0];
+        alpha.Markers.Add( new MapProject.Marker() { Type = 0, X = 0, Y = 0, LinkID = 1, LinkToID = 2, Value1 = 11 } );
+        alpha.Markers.Add( new MapProject.Marker() { Type = 1, X = 3, Y = 2, LinkID = 2, LinkToID = 3, Value2 = 22, GroupId = 5 } );
+        alpha.Markers.Add( new MapProject.Marker() { Type = 0, X = 2, Y = 0, LinkID = 3, Value3 = 33 } );
+        alpha.Markers.Add( new MapProject.Marker() { Type = 0, X = 0, Y = 2, LinkID = 4, LinkToID = 2 } );
+        string path = WriteProject( project );
+        try
+        {
+          using ( var editor = new FirstCandidateMapEditor( StudioTestHost.CreateCore() ) )
+          {
+            editor.DocumentInfo.DocumentFilename = path;
+            Assert.IsTrue( editor.LoadDocument(), "the project loads" );
+            CreateHandles( editor );
+            Application.DoEvents();
+
+            var map = (StudioMapProject.Map)Field( editor, "m_CurrentMap" );
+            var forward = (Control)Field( editor, "btnMarkerNavigateForward" );
+            var back    = (Control)Field( editor, "btnMarkerNavigateBack" );
+            Func<int, StudioMapProject.Marker> byID = ID => map.Markers.Find( m => m.LinkID == ID );
+            Func<StudioMapProject.Marker> selected = () => (StudioMapProject.Marker)Field( editor, "m_SelectedMarker" );
+            int undos = editor.DocumentInfo.UndoManager.NumUndos;
+
+            // the marker tool, through its real toolbar button
+            var markerTool = Field( editor, "btnToolMarker" );
+            markerTool.GetType().GetProperty( "Checked" ).SetValue( markerTool, true );
+            Application.DoEvents();
+            Assert.IsFalse( editor.Modified, "picking the marker tool must not mark the project modified" );
+
+            // selecting a marker is what a click on it does
+            typeof( MapEditor ).GetMethod( "SelectMarker", BindingFlags.Instance | BindingFlags.NonPublic )
+                               .Invoke( editor, new object[] { byID( 1 ) } );
+            Application.DoEvents();
+            Assert.IsFalse( editor.Modified, "selecting a marker must not mark the project modified" );
+
+            Press( forward );
+            Assert.AreSame( byID( 2 ), selected(), "the right arrow followed the link" );
+            Assert.IsFalse( editor.Modified, "following a link (Door -> Exit) must not mark the project modified" );
+
+            Press( forward );
+            Assert.AreSame( byID( 3 ), selected() );
+            Assert.IsFalse( editor.Modified, "following a link (Exit -> Door) must not mark the project modified" );
+
+            Press( back );
+            Assert.AreSame( byID( 2 ), selected(), "the left arrow went back" );
+            Assert.IsFalse( editor.Modified, "going back must not mark the project modified" );
+
+            Press( back );    // two markers link to ID 2: the question is asked
+            Assert.AreEqual( 1, editor.Asked );
+            Assert.AreNotSame( byID( 2 ), selected(), "the left arrow went to the picked marker" );
+            Assert.IsFalse( editor.Modified, "picking one of several markers to go back to must not mark the project modified" );
+
+            Assert.AreEqual( undos, editor.DocumentInfo.UndoManager.NumUndos, "looking around adds no undo step" );
+          }
+        }
+        finally
+        {
+          DeleteProjectFiles( path );
+        }
+      } );
+    }
+
+
+
+    /// <summary>Answers the "which marker" question of the navigation arrows with the first candidate.</summary>
+    private class FirstCandidateMapEditor : MapEditor
+    {
+      public int Asked = 0;
+
+      public FirstCandidateMapEditor( StudioCore Core ) :
+        base( Core )
+      {
+      }
+
+      protected override StudioMapProject.Marker AskWhichMarkerToGoTo( string Question, System.Collections.Generic.List<StudioMapProject.Marker> Candidates )
+      {
+        ++Asked;
+        return Candidates[0];
+      }
+    }
+
+
+
+    /// <summary>Presses a button the way a click does: it has to be enabled, and its Click handlers run.</summary>
+    private static void Press( Control Button )
+    {
+      Assert.IsTrue( Button.Enabled, Button.Name + " is enabled" );
+      typeof( Control ).GetMethod( "OnClick", BindingFlags.Instance | BindingFlags.NonPublic )
+                       .Invoke( Button, new object[] { EventArgs.Empty } );
+      Application.DoEvents();
     }
   }
 }

@@ -162,6 +162,29 @@
             columnHeaderEntityCharset = new System.Windows.Forms.ColumnHeader();
             columnHeaderEntityMap = new System.Windows.Forms.ColumnHeader();
             columnHeaderEntityCount = new System.Windows.Forms.ColumnHeader();
+            labelEntityTypeProperties = new System.Windows.Forms.Label();
+            propertyGridEntityType = new Krypton.Toolkit.KryptonPropertyGrid();
+            labelEntityPropertyList = new System.Windows.Forms.Label();
+            listEntityProperties = new RetroDevStudio.Controls.CSListView();
+            columnHeaderEntityPropertyName = new System.Windows.Forms.ColumnHeader();
+            columnHeaderEntityPropertyKind = new System.Windows.Forms.ColumnHeader();
+            columnHeaderEntityPropertySymbol = new System.Windows.Forms.ColumnHeader();
+            columnHeaderEntityPropertyOffset = new System.Windows.Forms.ColumnHeader();
+            columnHeaderEntityPropertyMask = new System.Windows.Forms.ColumnHeader();
+            labelEntityPropertyName = new System.Windows.Forms.Label();
+            editEntityPropertyName = new System.Windows.Forms.TextBox();
+            labelEntityPropertyKind = new System.Windows.Forms.Label();
+            comboEntityPropertyKind = new Krypton.Toolkit.KryptonComboBox();
+            labelEntityPropertySymbol = new System.Windows.Forms.Label();
+            editEntityPropertySymbol = new System.Windows.Forms.TextBox();
+            labelEntityPropertyDescription = new System.Windows.Forms.Label();
+            editEntityPropertyDescription = new System.Windows.Forms.TextBox();
+            btnAddEntityProperty = new DecentForms.Button();
+            btnUpdateEntityProperty = new DecentForms.Button();
+            btnDeleteEntityProperty = new DecentForms.Button();
+            btnEntityPropertyUp = new DecentForms.Button();
+            btnEntityPropertyDown = new DecentForms.Button();
+            labelEntityPropertyHint = new System.Windows.Forms.Label();
             menuStrip1 = new System.Windows.Forms.MenuStrip();
             fileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             exportMapToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
@@ -204,10 +227,8 @@
             editMarkerLinkToID = new Krypton.Toolkit.KryptonNumericUpDown();
             comboMarkerColorOverride = new System.Windows.Forms.ComboBox();
             btnDeleteSelectedMarker = new Krypton.Toolkit.KryptonButton();
-            btnMarkerWidthInc = new Krypton.Toolkit.KryptonButton();
-            btnMarkerWidthDec = new Krypton.Toolkit.KryptonButton();
-            btnMarkerHeightInc = new Krypton.Toolkit.KryptonButton();
-            btnMarkerHeightDec = new Krypton.Toolkit.KryptonButton();
+            btnMarkerNavigateBack = new Krypton.Toolkit.KryptonButton();
+            btnMarkerNavigateForward = new Krypton.Toolkit.KryptonButton();
             flowLayoutPanel3 = new System.Windows.Forms.FlowLayoutPanel();
             groupBox4 = new System.Windows.Forms.GroupBox();
             label19 = new System.Windows.Forms.Label();
@@ -313,6 +334,11 @@
             btnSpriteInstantiateForMarker = new Krypton.Toolkit.KryptonButton();
             btnSpriteInstantiateAll = new Krypton.Toolkit.KryptonButton();
             labelSpriteInfo = new System.Windows.Forms.Label();
+            collapsiblePanelMarkers = new RetroDevStudio.Controls.CollapsiblePanel();
+            btnMarkerWidthInc = new Krypton.Toolkit.KryptonButton();
+            btnMarkerWidthDec = new Krypton.Toolkit.KryptonButton();
+            btnMarkerHeightInc = new Krypton.Toolkit.KryptonButton();
+            btnMarkerHeightDec = new Krypton.Toolkit.KryptonButton();
             flowLayoutPanel2 = new System.Windows.Forms.FlowLayoutPanel();
             btnToolEntity = new Krypton.Toolkit.KryptonCheckButton();
             kryptonLabel2 = new Krypton.Toolkit.KryptonLabel();
@@ -593,6 +619,7 @@
             collapsiblePanelSprites.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)comboSpriteAnimations).BeginInit();
             ((System.ComponentModel.ISupportInitialize)comboSpriteColorOverride).BeginInit();
+            collapsiblePanelMarkers.SuspendLayout();
             flowLayoutPanel2.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)comboEntityTypes).BeginInit();
             flowLayoutPanel1.SuspendLayout();
@@ -893,7 +920,7 @@
             // checkMarkerAutoDisableGroup
             // 
             checkMarkerAutoDisableGroup.AutoSize = true;
-            checkMarkerAutoDisableGroup.Location = new System.Drawing.Point(1184, 7);
+            checkMarkerAutoDisableGroup.Location = new System.Drawing.Point(1104, 7);
             checkMarkerAutoDisableGroup.Margin = new System.Windows.Forms.Padding(6, 7, 3, 0);
             checkMarkerAutoDisableGroup.Name = "checkMarkerAutoDisableGroup";
             checkMarkerAutoDisableGroup.Size = new System.Drawing.Size(114, 17);
@@ -1535,6 +1562,24 @@
             // tabEntities
             // 
             tabEntities.AutoHiddenSlideSize = new System.Drawing.Size(200, 200);
+            tabEntities.Controls.Add(labelEntityPropertyHint);
+            tabEntities.Controls.Add(btnEntityPropertyDown);
+            tabEntities.Controls.Add(btnEntityPropertyUp);
+            tabEntities.Controls.Add(btnDeleteEntityProperty);
+            tabEntities.Controls.Add(btnUpdateEntityProperty);
+            tabEntities.Controls.Add(btnAddEntityProperty);
+            tabEntities.Controls.Add(editEntityPropertyDescription);
+            tabEntities.Controls.Add(labelEntityPropertyDescription);
+            tabEntities.Controls.Add(editEntityPropertySymbol);
+            tabEntities.Controls.Add(labelEntityPropertySymbol);
+            tabEntities.Controls.Add(comboEntityPropertyKind);
+            tabEntities.Controls.Add(labelEntityPropertyKind);
+            tabEntities.Controls.Add(editEntityPropertyName);
+            tabEntities.Controls.Add(labelEntityPropertyName);
+            tabEntities.Controls.Add(listEntityProperties);
+            tabEntities.Controls.Add(labelEntityPropertyList);
+            tabEntities.Controls.Add(propertyGridEntityType);
+            tabEntities.Controls.Add(labelEntityTypeProperties);
             tabEntities.Controls.Add(btnDeleteEntityType);
             tabEntities.Controls.Add(btnUpdateEntityType);
             tabEntities.Controls.Add(btnAddEntityType);
@@ -1560,6 +1605,232 @@
             tabEntities.Text = "Entities";
             tabEntities.ToolTipTitle = "Page ToolTip";
             tabEntities.UniqueName = "6e3332a3118d4182894ab9a2944c640d";
+            //
+            // labelEntityTypeProperties
+            //
+            labelEntityTypeProperties.AutoSize = true;
+            labelEntityTypeProperties.Location = new System.Drawing.Point(636, 190);
+            labelEntityTypeProperties.Name = "labelEntityTypeProperties";
+            labelEntityTypeProperties.Size = new System.Drawing.Size(192, 13);
+            labelEntityTypeProperties.TabIndex = 10;
+            labelEntityTypeProperties.Text = "Properties of the selected type:";
+            //
+            // propertyGridEntityType
+            //
+            propertyGridEntityType.Enabled = false;
+            propertyGridEntityType.HelpVisible = true;
+            propertyGridEntityType.Location = new System.Drawing.Point(636, 208);
+            propertyGridEntityType.Name = "propertyGridEntityType";
+            propertyGridEntityType.PropertySort = System.Windows.Forms.PropertySort.NoSort;
+            propertyGridEntityType.Size = new System.Drawing.Size(420, 660);
+            propertyGridEntityType.TabIndex = 11;
+            propertyGridEntityType.ToolbarVisible = false;
+            toolTip1.SetToolTip(propertyGridEntityType, "The selected entity type's values of the properties defined on the right. Bold = not the default 0 / false. Exported with every map file that places the type.");
+            //
+            // labelEntityPropertyList
+            //
+            labelEntityPropertyList.AutoSize = true;
+            labelEntityPropertyList.Location = new System.Drawing.Point(1072, 10);
+            labelEntityPropertyList.Name = "labelEntityPropertyList";
+            labelEntityPropertyList.Size = new System.Drawing.Size(306, 13);
+            labelEntityPropertyList.TabIndex = 12;
+            labelEntityPropertyList.Text = "Entity properties (every type has a value of each):";
+            //
+            // listEntityProperties
+            //
+            listEntityProperties.Columns.AddRange(new System.Windows.Forms.ColumnHeader[] { columnHeaderEntityPropertyName, columnHeaderEntityPropertyKind, columnHeaderEntityPropertySymbol, columnHeaderEntityPropertyOffset, columnHeaderEntityPropertyMask });
+            listEntityProperties.FullRowSelect = true;
+            listEntityProperties.HeaderStyle = System.Windows.Forms.ColumnHeaderStyle.Nonclickable;
+            listEntityProperties.HideSelection = false;
+            listEntityProperties.Location = new System.Drawing.Point(1072, 28);
+            listEntityProperties.MultiSelect = false;
+            listEntityProperties.Name = "listEntityProperties";
+            listEntityProperties.Size = new System.Drawing.Size(560, 300);
+            listEntityProperties.TabIndex = 13;
+            listEntityProperties.UseCompatibleStateImageBehavior = false;
+            listEntityProperties.View = System.Windows.Forms.View.Details;
+            listEntityProperties.SelectedIndexChanged += listEntityProperties_SelectedIndexChanged;
+            //
+            // columnHeaderEntityPropertyName
+            //
+            columnHeaderEntityPropertyName.Text = "Name";
+            columnHeaderEntityPropertyName.Width = 170;
+            //
+            // columnHeaderEntityPropertyKind
+            //
+            columnHeaderEntityPropertyKind.Text = "Type";
+            columnHeaderEntityPropertyKind.Width = 60;
+            //
+            // columnHeaderEntityPropertySymbol
+            //
+            columnHeaderEntityPropertySymbol.Text = "Symbol";
+            columnHeaderEntityPropertySymbol.Width = 170;
+            //
+            // columnHeaderEntityPropertyOffset
+            //
+            columnHeaderEntityPropertyOffset.Text = "Offset";
+            columnHeaderEntityPropertyOffset.Width = 60;
+            //
+            // columnHeaderEntityPropertyMask
+            //
+            columnHeaderEntityPropertyMask.Text = "Mask";
+            columnHeaderEntityPropertyMask.Width = 80;
+            //
+            // labelEntityPropertyName
+            //
+            labelEntityPropertyName.AutoSize = true;
+            labelEntityPropertyName.Location = new System.Drawing.Point(1072, 340);
+            labelEntityPropertyName.Name = "labelEntityPropertyName";
+            labelEntityPropertyName.Size = new System.Drawing.Size(30, 13);
+            labelEntityPropertyName.TabIndex = 14;
+            labelEntityPropertyName.Text = "Name:";
+            //
+            // editEntityPropertyName
+            //
+            editEntityPropertyName.Location = new System.Drawing.Point(1160, 336);
+            editEntityPropertyName.Name = "editEntityPropertyName";
+            editEntityPropertyName.Size = new System.Drawing.Size(240, 20);
+            editEntityPropertyName.TabIndex = 15;
+            //
+            // labelEntityPropertyKind
+            //
+            labelEntityPropertyKind.AutoSize = true;
+            labelEntityPropertyKind.Location = new System.Drawing.Point(1072, 368);
+            labelEntityPropertyKind.Name = "labelEntityPropertyKind";
+            labelEntityPropertyKind.Size = new System.Drawing.Size(30, 13);
+            labelEntityPropertyKind.TabIndex = 16;
+            labelEntityPropertyKind.Text = "Type:";
+            //
+            // comboEntityPropertyKind
+            //
+            comboEntityPropertyKind.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            comboEntityPropertyKind.DropDownWidth = 120;
+            comboEntityPropertyKind.FormattingEnabled = true;
+            comboEntityPropertyKind.Items.AddRange(new object[] { "Bool", "Byte", "Word" });
+            comboEntityPropertyKind.Location = new System.Drawing.Point(1160, 364);
+            comboEntityPropertyKind.Name = "comboEntityPropertyKind";
+            comboEntityPropertyKind.Size = new System.Drawing.Size(120, 22);
+            comboEntityPropertyKind.TabIndex = 17;
+            toolTip1.SetToolTip(comboEntityPropertyKind, "Bool: one bit, exported with a mask. Byte: 0..255. Word: 0..65535, two bytes, low byte first.");
+            //
+            // labelEntityPropertySymbol
+            //
+            labelEntityPropertySymbol.AutoSize = true;
+            labelEntityPropertySymbol.Location = new System.Drawing.Point(1072, 396);
+            labelEntityPropertySymbol.Name = "labelEntityPropertySymbol";
+            labelEntityPropertySymbol.Size = new System.Drawing.Size(84, 13);
+            labelEntityPropertySymbol.TabIndex = 18;
+            labelEntityPropertySymbol.Text = "Export symbol:";
+            //
+            // editEntityPropertySymbol
+            //
+            editEntityPropertySymbol.Location = new System.Drawing.Point(1160, 392);
+            editEntityPropertySymbol.Name = "editEntityPropertySymbol";
+            editEntityPropertySymbol.Size = new System.Drawing.Size(240, 20);
+            editEntityPropertySymbol.TabIndex = 19;
+            toolTip1.SetToolTip(editEntityPropertySymbol, "Exported as ENTITY_PROP_<symbol> = the property's byte offset in the record; a Bool also gets ENTITY_PROP_<symbol>_MASK. Letters, digits and _ only. Empty = made from the name.");
+            //
+            // labelEntityPropertyDescription
+            //
+            labelEntityPropertyDescription.AutoSize = true;
+            labelEntityPropertyDescription.Location = new System.Drawing.Point(1072, 424);
+            labelEntityPropertyDescription.Name = "labelEntityPropertyDescription";
+            labelEntityPropertyDescription.Size = new System.Drawing.Size(72, 13);
+            labelEntityPropertyDescription.TabIndex = 20;
+            labelEntityPropertyDescription.Text = "Description:";
+            //
+            // editEntityPropertyDescription
+            //
+            editEntityPropertyDescription.Location = new System.Drawing.Point(1160, 420);
+            editEntityPropertyDescription.Name = "editEntityPropertyDescription";
+            editEntityPropertyDescription.Size = new System.Drawing.Size(472, 20);
+            editEntityPropertyDescription.TabIndex = 21;
+            toolTip1.SetToolTip(editEntityPropertyDescription, "Shown in the property grid's help pane. Not exported.");
+            //
+            // btnAddEntityProperty
+            //
+            btnAddEntityProperty.AccessibleRole = System.Windows.Forms.AccessibleRole.PushButton;
+            btnAddEntityProperty.BorderStyle = DecentForms.BorderStyle.FLAT;
+            btnAddEntityProperty.ButtonBorder = DecentForms.Button.ButtonStyle.RAISED;
+            btnAddEntityProperty.DialogResult = System.Windows.Forms.DialogResult.OK;
+            btnAddEntityProperty.Image = null;
+            btnAddEntityProperty.Location = new System.Drawing.Point(1160, 450);
+            btnAddEntityProperty.Name = "btnAddEntityProperty";
+            btnAddEntityProperty.Size = new System.Drawing.Size(75, 23);
+            btnAddEntityProperty.TabIndex = 22;
+            btnAddEntityProperty.Text = "Add";
+            toolTip1.SetToolTip(btnAddEntityProperty, "Adds a property with the values above; every entity type gets it with the default 0 / false.");
+            btnAddEntityProperty.Click += btnAddEntityProperty_Click;
+            //
+            // btnUpdateEntityProperty
+            //
+            btnUpdateEntityProperty.AccessibleRole = System.Windows.Forms.AccessibleRole.PushButton;
+            btnUpdateEntityProperty.BorderStyle = DecentForms.BorderStyle.FLAT;
+            btnUpdateEntityProperty.ButtonBorder = DecentForms.Button.ButtonStyle.RAISED;
+            btnUpdateEntityProperty.DialogResult = System.Windows.Forms.DialogResult.OK;
+            btnUpdateEntityProperty.Enabled = false;
+            btnUpdateEntityProperty.Image = null;
+            btnUpdateEntityProperty.Location = new System.Drawing.Point(1241, 450);
+            btnUpdateEntityProperty.Name = "btnUpdateEntityProperty";
+            btnUpdateEntityProperty.Size = new System.Drawing.Size(75, 23);
+            btnUpdateEntityProperty.TabIndex = 23;
+            btnUpdateEntityProperty.Text = "Update";
+            btnUpdateEntityProperty.Click += btnUpdateEntityProperty_Click;
+            //
+            // btnDeleteEntityProperty
+            //
+            btnDeleteEntityProperty.AccessibleRole = System.Windows.Forms.AccessibleRole.PushButton;
+            btnDeleteEntityProperty.BorderStyle = DecentForms.BorderStyle.FLAT;
+            btnDeleteEntityProperty.ButtonBorder = DecentForms.Button.ButtonStyle.RAISED;
+            btnDeleteEntityProperty.DialogResult = System.Windows.Forms.DialogResult.OK;
+            btnDeleteEntityProperty.Enabled = false;
+            btnDeleteEntityProperty.Image = null;
+            btnDeleteEntityProperty.Location = new System.Drawing.Point(1322, 450);
+            btnDeleteEntityProperty.Name = "btnDeleteEntityProperty";
+            btnDeleteEntityProperty.Size = new System.Drawing.Size(80, 23);
+            btnDeleteEntityProperty.TabIndex = 24;
+            btnDeleteEntityProperty.Text = "Delete";
+            toolTip1.SetToolTip(btnDeleteEntityProperty, "Removes the property and every entity type's value of it.");
+            btnDeleteEntityProperty.Click += btnDeleteEntityProperty_Click;
+            //
+            // btnEntityPropertyUp
+            //
+            btnEntityPropertyUp.AccessibleRole = System.Windows.Forms.AccessibleRole.PushButton;
+            btnEntityPropertyUp.BorderStyle = DecentForms.BorderStyle.FLAT;
+            btnEntityPropertyUp.ButtonBorder = DecentForms.Button.ButtonStyle.RAISED;
+            btnEntityPropertyUp.DialogResult = System.Windows.Forms.DialogResult.OK;
+            btnEntityPropertyUp.Enabled = false;
+            btnEntityPropertyUp.Image = null;
+            btnEntityPropertyUp.Location = new System.Drawing.Point(1420, 450);
+            btnEntityPropertyUp.Name = "btnEntityPropertyUp";
+            btnEntityPropertyUp.Size = new System.Drawing.Size(60, 23);
+            btnEntityPropertyUp.TabIndex = 25;
+            btnEntityPropertyUp.Text = "Up";
+            btnEntityPropertyUp.Click += btnEntityPropertyUp_Click;
+            //
+            // btnEntityPropertyDown
+            //
+            btnEntityPropertyDown.AccessibleRole = System.Windows.Forms.AccessibleRole.PushButton;
+            btnEntityPropertyDown.BorderStyle = DecentForms.BorderStyle.FLAT;
+            btnEntityPropertyDown.ButtonBorder = DecentForms.Button.ButtonStyle.RAISED;
+            btnEntityPropertyDown.DialogResult = System.Windows.Forms.DialogResult.OK;
+            btnEntityPropertyDown.Enabled = false;
+            btnEntityPropertyDown.Image = null;
+            btnEntityPropertyDown.Location = new System.Drawing.Point(1486, 450);
+            btnEntityPropertyDown.Name = "btnEntityPropertyDown";
+            btnEntityPropertyDown.Size = new System.Drawing.Size(60, 23);
+            btnEntityPropertyDown.TabIndex = 26;
+            btnEntityPropertyDown.Text = "Down";
+            btnEntityPropertyDown.Click += btnEntityPropertyDown_Click;
+            //
+            // labelEntityPropertyHint
+            //
+            labelEntityPropertyHint.AutoSize = true;
+            labelEntityPropertyHint.Location = new System.Drawing.Point(1072, 484);
+            labelEntityPropertyHint.Name = "labelEntityPropertyHint";
+            labelEntityPropertyHint.Size = new System.Drawing.Size(912, 13);
+            labelEntityPropertyHint.TabIndex = 27;
+            labelEntityPropertyHint.Text = "Record: the numbers first (Byte 1, Word 2 bytes), then the Bools as bits, 8 per byte, in list order.\r\nOffset and Mask are what the entity labels export as ENTITY_PROP_<symbol> and ENTITY_PROP_<symbol>_MASK.";
             // 
             // btnDeleteEntityType
             // 
@@ -1965,10 +2236,8 @@
             flowLayoutPanel4.Controls.Add(editMarkerLinkToID);
             flowLayoutPanel4.Controls.Add(comboMarkerColorOverride);
             flowLayoutPanel4.Controls.Add(btnDeleteSelectedMarker);
-            flowLayoutPanel4.Controls.Add(btnMarkerWidthInc);
-            flowLayoutPanel4.Controls.Add(btnMarkerWidthDec);
-            flowLayoutPanel4.Controls.Add(btnMarkerHeightInc);
-            flowLayoutPanel4.Controls.Add(btnMarkerHeightDec);
+            flowLayoutPanel4.Controls.Add(btnMarkerNavigateBack);
+            flowLayoutPanel4.Controls.Add(btnMarkerNavigateForward);
             flowLayoutPanel4.Controls.Add(checkMarkerAutoDisableGroup);
             flowLayoutPanel4.Location = new System.Drawing.Point(177, 77);
             flowLayoutPanel4.Name = "flowLayoutPanel4";
@@ -2235,57 +2504,33 @@
             btnDeleteSelectedMarker.Values.Text = "✕";
             btnDeleteSelectedMarker.Click += btnDeleteSelectedMarker_Click;
             // 
-            // btnMarkerWidthInc
+            // btnMarkerNavigateBack
             // 
-            btnMarkerWidthInc.Enabled = false;
-            btnMarkerWidthInc.Location = new System.Drawing.Point(1037, 3);
-            btnMarkerWidthInc.Margin = new System.Windows.Forms.Padding(3, 3, 3, 0);
-            btnMarkerWidthInc.Name = "btnMarkerWidthInc";
-            btnMarkerWidthInc.Size = new System.Drawing.Size(30, 24);
-            btnMarkerWidthInc.TabIndex = 38;
-            toolTip1.SetToolTip(btnMarkerWidthInc, "Widen the selected marker by one character");
-            btnMarkerWidthInc.Values.DropDownArrowColor = System.Drawing.Color.Empty;
-            btnMarkerWidthInc.Values.Text = "H+";
-            btnMarkerWidthInc.Click += btnMarkerWidthInc_Click;
+            btnMarkerNavigateBack.Enabled = false;
+            btnMarkerNavigateBack.Location = new System.Drawing.Point(1037, 3);
+            btnMarkerNavigateBack.Margin = new System.Windows.Forms.Padding(3, 3, 3, 0);
+            btnMarkerNavigateBack.Name = "btnMarkerNavigateBack";
+            btnMarkerNavigateBack.Size = new System.Drawing.Size(26, 24);
+            btnMarkerNavigateBack.StateCommon.Content.ShortText.Font = new System.Drawing.Font("Segoe UI Symbol", 11F);
+            btnMarkerNavigateBack.TabIndex = 38;
+            toolTip1.SetToolTip(btnMarkerNavigateBack, "Go back to the marker that links to the selected marker (the one whose \"Link to ID\" is this marker's ID). Asks which one when several do.");
+            btnMarkerNavigateBack.Values.DropDownArrowColor = System.Drawing.Color.Empty;
+            btnMarkerNavigateBack.Values.Text = "🡄";
+            btnMarkerNavigateBack.Click += btnMarkerNavigateBack_Click;
             // 
-            // btnMarkerWidthDec
+            // btnMarkerNavigateForward
             // 
-            btnMarkerWidthDec.Enabled = false;
-            btnMarkerWidthDec.Location = new System.Drawing.Point(1073, 3);
-            btnMarkerWidthDec.Margin = new System.Windows.Forms.Padding(3, 3, 3, 0);
-            btnMarkerWidthDec.Name = "btnMarkerWidthDec";
-            btnMarkerWidthDec.Size = new System.Drawing.Size(30, 24);
-            btnMarkerWidthDec.TabIndex = 39;
-            toolTip1.SetToolTip(btnMarkerWidthDec, "Narrow the selected marker by one character");
-            btnMarkerWidthDec.Values.DropDownArrowColor = System.Drawing.Color.Empty;
-            btnMarkerWidthDec.Values.Text = "H-";
-            btnMarkerWidthDec.Click += btnMarkerWidthDec_Click;
-            // 
-            // btnMarkerHeightInc
-            // 
-            btnMarkerHeightInc.Enabled = false;
-            btnMarkerHeightInc.Location = new System.Drawing.Point(1109, 3);
-            btnMarkerHeightInc.Margin = new System.Windows.Forms.Padding(3, 3, 3, 0);
-            btnMarkerHeightInc.Name = "btnMarkerHeightInc";
-            btnMarkerHeightInc.Size = new System.Drawing.Size(30, 24);
-            btnMarkerHeightInc.TabIndex = 40;
-            toolTip1.SetToolTip(btnMarkerHeightInc, "Make the selected marker one character taller");
-            btnMarkerHeightInc.Values.DropDownArrowColor = System.Drawing.Color.Empty;
-            btnMarkerHeightInc.Values.Text = "V+";
-            btnMarkerHeightInc.Click += btnMarkerHeightInc_Click;
-            // 
-            // btnMarkerHeightDec
-            // 
-            btnMarkerHeightDec.Enabled = false;
-            btnMarkerHeightDec.Location = new System.Drawing.Point(1145, 3);
-            btnMarkerHeightDec.Margin = new System.Windows.Forms.Padding(3, 3, 3, 0);
-            btnMarkerHeightDec.Name = "btnMarkerHeightDec";
-            btnMarkerHeightDec.Size = new System.Drawing.Size(30, 24);
-            btnMarkerHeightDec.TabIndex = 41;
-            toolTip1.SetToolTip(btnMarkerHeightDec, "Make the selected marker one character shorter");
-            btnMarkerHeightDec.Values.DropDownArrowColor = System.Drawing.Color.Empty;
-            btnMarkerHeightDec.Values.Text = "V-";
-            btnMarkerHeightDec.Click += btnMarkerHeightDec_Click;
+            btnMarkerNavigateForward.Enabled = false;
+            btnMarkerNavigateForward.Location = new System.Drawing.Point(1069, 3);
+            btnMarkerNavigateForward.Margin = new System.Windows.Forms.Padding(3, 3, 3, 0);
+            btnMarkerNavigateForward.Name = "btnMarkerNavigateForward";
+            btnMarkerNavigateForward.Size = new System.Drawing.Size(26, 24);
+            btnMarkerNavigateForward.StateCommon.Content.ShortText.Font = new System.Drawing.Font("Segoe UI Symbol", 11F);
+            btnMarkerNavigateForward.TabIndex = 39;
+            toolTip1.SetToolTip(btnMarkerNavigateForward, "Go to the marker the selected marker links to (the one whose ID is this marker's \"Link to ID\").");
+            btnMarkerNavigateForward.Values.DropDownArrowColor = System.Drawing.Color.Empty;
+            btnMarkerNavigateForward.Values.Text = "🡆";
+            btnMarkerNavigateForward.Click += btnMarkerNavigateForward_Click;
             // 
             // flowLayoutPanel3
             // 
@@ -2297,6 +2542,7 @@
             flowLayoutPanel3.Controls.Add(collapsiblePanel2);
             flowLayoutPanel3.Controls.Add(collapsiblePanelFogOfWar);
             flowLayoutPanel3.Controls.Add(collapsiblePanelSprites);
+            flowLayoutPanel3.Controls.Add(collapsiblePanelMarkers);
             flowLayoutPanel3.Controls.Add(collapsiblePanelOutlineColors);
             flowLayoutPanel3.Controls.Add(collapsiblePanelPenPressure);
             flowLayoutPanel3.Controls.Add(collapsiblePanelPenButtons);
@@ -3476,6 +3722,70 @@
             labelSpriteInfo.Name = "labelSpriteInfo";
             labelSpriteInfo.Size = new System.Drawing.Size(0, 13);
             labelSpriteInfo.TabIndex = 17;
+            // 
+            // collapsiblePanelMarkers
+            // 
+            collapsiblePanelMarkers.Collapsed = true;
+            collapsiblePanelMarkers.Controls.Add(btnMarkerWidthInc);
+            collapsiblePanelMarkers.Controls.Add(btnMarkerWidthDec);
+            collapsiblePanelMarkers.Controls.Add(btnMarkerHeightInc);
+            collapsiblePanelMarkers.Controls.Add(btnMarkerHeightDec);
+            collapsiblePanelMarkers.ExpandedHeight = 60;
+            collapsiblePanelMarkers.Location = new System.Drawing.Point(3, 301);
+            collapsiblePanelMarkers.MinimumSize = new System.Drawing.Size(40, 22);
+            collapsiblePanelMarkers.Name = "collapsiblePanelMarkers";
+            collapsiblePanelMarkers.Padding = new System.Windows.Forms.Padding(0, 22, 0, 0);
+            collapsiblePanelMarkers.Size = new System.Drawing.Size(350, 22);
+            collapsiblePanelMarkers.TabIndex = 45;
+            collapsiblePanelMarkers.Title = "Markers";
+            // 
+            // btnMarkerWidthInc
+            // 
+            btnMarkerWidthInc.Enabled = false;
+            btnMarkerWidthInc.Location = new System.Drawing.Point(8, 28);
+            btnMarkerWidthInc.Name = "btnMarkerWidthInc";
+            btnMarkerWidthInc.Size = new System.Drawing.Size(80, 24);
+            btnMarkerWidthInc.TabIndex = 0;
+            toolTip1.SetToolTip(btnMarkerWidthInc, "Widen the selected marker by one character");
+            btnMarkerWidthInc.Values.DropDownArrowColor = System.Drawing.Color.Empty;
+            btnMarkerWidthInc.Values.Text = "Width +";
+            btnMarkerWidthInc.Click += btnMarkerWidthInc_Click;
+            // 
+            // btnMarkerWidthDec
+            // 
+            btnMarkerWidthDec.Enabled = false;
+            btnMarkerWidthDec.Location = new System.Drawing.Point(92, 28);
+            btnMarkerWidthDec.Name = "btnMarkerWidthDec";
+            btnMarkerWidthDec.Size = new System.Drawing.Size(80, 24);
+            btnMarkerWidthDec.TabIndex = 1;
+            toolTip1.SetToolTip(btnMarkerWidthDec, "Narrow the selected marker by one character");
+            btnMarkerWidthDec.Values.DropDownArrowColor = System.Drawing.Color.Empty;
+            btnMarkerWidthDec.Values.Text = "Width −";
+            btnMarkerWidthDec.Click += btnMarkerWidthDec_Click;
+            // 
+            // btnMarkerHeightInc
+            // 
+            btnMarkerHeightInc.Enabled = false;
+            btnMarkerHeightInc.Location = new System.Drawing.Point(176, 28);
+            btnMarkerHeightInc.Name = "btnMarkerHeightInc";
+            btnMarkerHeightInc.Size = new System.Drawing.Size(80, 24);
+            btnMarkerHeightInc.TabIndex = 2;
+            toolTip1.SetToolTip(btnMarkerHeightInc, "Make the selected marker one character taller");
+            btnMarkerHeightInc.Values.DropDownArrowColor = System.Drawing.Color.Empty;
+            btnMarkerHeightInc.Values.Text = "Height +";
+            btnMarkerHeightInc.Click += btnMarkerHeightInc_Click;
+            // 
+            // btnMarkerHeightDec
+            // 
+            btnMarkerHeightDec.Enabled = false;
+            btnMarkerHeightDec.Location = new System.Drawing.Point(260, 28);
+            btnMarkerHeightDec.Name = "btnMarkerHeightDec";
+            btnMarkerHeightDec.Size = new System.Drawing.Size(80, 24);
+            btnMarkerHeightDec.TabIndex = 3;
+            toolTip1.SetToolTip(btnMarkerHeightDec, "Make the selected marker one character shorter");
+            btnMarkerHeightDec.Values.DropDownArrowColor = System.Drawing.Color.Empty;
+            btnMarkerHeightDec.Values.Text = "Height −";
+            btnMarkerHeightDec.Click += btnMarkerHeightDec_Click;
             //
             // flowLayoutPanel2
             //
@@ -3938,7 +4248,7 @@
             listLayers.Name = "listLayers";
             listLayers.Size = new System.Drawing.Size(160, 104);
             listLayers.TabIndex = 61;
-            toolTip1.SetToolTip(listLayers, "Editor-only layers. Click a row to make it the active drawing layer; tick/untick to show/hide. Layers flatten on export (upper tiles win).");
+            toolTip1.SetToolTip(listLayers, "Editor-only layers, topmost first: a row is drawn over the rows below it and the Background is last. Click a row to make it the active drawing layer; tick/untick to show/hide. Layers flatten on export (upper tiles win).");
             listLayers.UseCompatibleStateImageBehavior = false;
             listLayers.View = System.Windows.Forms.View.Details;
             listLayers.ItemChecked += listLayers_ItemChecked;
@@ -4626,12 +4936,12 @@
             collapsiblePanelOutlineColors.Controls.Add(labelOutlineRecent);
             collapsiblePanelOutlineColors.Controls.Add(flowOutlineRecentColors);
             collapsiblePanelOutlineColors.ExpandedHeight = 260;
-            collapsiblePanelOutlineColors.Location = new System.Drawing.Point(3, 301);
+            collapsiblePanelOutlineColors.Location = new System.Drawing.Point(3, 329);
             collapsiblePanelOutlineColors.MinimumSize = new System.Drawing.Size(40, 22);
             collapsiblePanelOutlineColors.Name = "collapsiblePanelOutlineColors";
             collapsiblePanelOutlineColors.Padding = new System.Windows.Forms.Padding(0, 22, 0, 0);
             collapsiblePanelOutlineColors.Size = new System.Drawing.Size(350, 260);
-            collapsiblePanelOutlineColors.TabIndex = 45;
+            collapsiblePanelOutlineColors.TabIndex = 46;
             collapsiblePanelOutlineColors.Title = "Outline colors";
             collapsiblePanelOutlineColors.Visible = false;
             //
@@ -4735,7 +5045,7 @@
             collapsiblePanelPenPressure.Name = "collapsiblePanelPenPressure";
             collapsiblePanelPenPressure.Padding = new System.Windows.Forms.Padding(0, 22, 0, 0);
             collapsiblePanelPenPressure.Size = new System.Drawing.Size(350, 218);
-            collapsiblePanelPenPressure.TabIndex = 46;
+            collapsiblePanelPenPressure.TabIndex = 47;
             collapsiblePanelPenPressure.Title = "Pen / Pressure";
             collapsiblePanelPenPressure.Visible = false;
             //
@@ -4851,7 +5161,7 @@
             collapsiblePanelPenButtons.Name = "collapsiblePanelPenButtons";
             collapsiblePanelPenButtons.Padding = new System.Windows.Forms.Padding(0, 22, 0, 0);
             collapsiblePanelPenButtons.Size = new System.Drawing.Size(350, 92);
-            collapsiblePanelPenButtons.TabIndex = 47;
+            collapsiblePanelPenButtons.TabIndex = 48;
             collapsiblePanelPenButtons.Title = "Pen buttons";
             collapsiblePanelPenButtons.Visible = false;
             //
@@ -4898,7 +5208,7 @@
             collapsiblePanelPenCursor.Name = "collapsiblePanelPenCursor";
             collapsiblePanelPenCursor.Padding = new System.Windows.Forms.Padding(0, 22, 0, 0);
             collapsiblePanelPenCursor.Size = new System.Drawing.Size(350, 62);
-            collapsiblePanelPenCursor.TabIndex = 48;
+            collapsiblePanelPenCursor.TabIndex = 49;
             collapsiblePanelPenCursor.Title = "Pen cursor";
             collapsiblePanelPenCursor.Visible = false;
             //
@@ -6354,6 +6664,7 @@
             collapsiblePanelSprites.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)comboSpriteAnimations).EndInit();
             ((System.ComponentModel.ISupportInitialize)comboSpriteColorOverride).EndInit();
+            collapsiblePanelMarkers.ResumeLayout(false);
             flowLayoutPanel2.ResumeLayout(false);
             flowLayoutPanel2.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)comboEntityTypes).EndInit();
@@ -6529,6 +6840,9 @@
         private Krypton.Toolkit.KryptonButton btnMarkerWidthDec;
         private Krypton.Toolkit.KryptonButton btnMarkerHeightInc;
         private Krypton.Toolkit.KryptonButton btnMarkerHeightDec;
+        private Krypton.Toolkit.KryptonButton btnMarkerNavigateBack;
+        private Krypton.Toolkit.KryptonButton btnMarkerNavigateForward;
+        private Controls.CollapsiblePanel collapsiblePanelMarkers;
         private System.Windows.Forms.Label labelMarkersOutOfBounds;
         private Krypton.Toolkit.KryptonCheckBox checkShowEntities;
         private Krypton.Toolkit.KryptonCheckBox checkShowEntitiesOnlyOnActiveLayer;
@@ -6815,6 +7129,29 @@
         private System.Windows.Forms.ColumnHeader columnHeaderEntityCharset;
         private System.Windows.Forms.ColumnHeader columnHeaderEntityMap;
         private System.Windows.Forms.ColumnHeader columnHeaderEntityCount;
+        private System.Windows.Forms.Label labelEntityTypeProperties;
+        private Krypton.Toolkit.KryptonPropertyGrid propertyGridEntityType;
+        private System.Windows.Forms.Label labelEntityPropertyList;
+        private RetroDevStudio.Controls.CSListView listEntityProperties;
+        private System.Windows.Forms.ColumnHeader columnHeaderEntityPropertyName;
+        private System.Windows.Forms.ColumnHeader columnHeaderEntityPropertyKind;
+        private System.Windows.Forms.ColumnHeader columnHeaderEntityPropertySymbol;
+        private System.Windows.Forms.ColumnHeader columnHeaderEntityPropertyOffset;
+        private System.Windows.Forms.ColumnHeader columnHeaderEntityPropertyMask;
+        private System.Windows.Forms.Label labelEntityPropertyName;
+        private System.Windows.Forms.TextBox editEntityPropertyName;
+        private System.Windows.Forms.Label labelEntityPropertyKind;
+        private Krypton.Toolkit.KryptonComboBox comboEntityPropertyKind;
+        private System.Windows.Forms.Label labelEntityPropertySymbol;
+        private System.Windows.Forms.TextBox editEntityPropertySymbol;
+        private System.Windows.Forms.Label labelEntityPropertyDescription;
+        private System.Windows.Forms.TextBox editEntityPropertyDescription;
+        private DecentForms.Button btnAddEntityProperty;
+        private DecentForms.Button btnUpdateEntityProperty;
+        private DecentForms.Button btnDeleteEntityProperty;
+        private DecentForms.Button btnEntityPropertyUp;
+        private DecentForms.Button btnEntityPropertyDown;
+        private System.Windows.Forms.Label labelEntityPropertyHint;
         private RetroDevStudio.Controls.CSListView listMarkerTypes;
         private System.Windows.Forms.ColumnHeader columnHeaderMarkerIcon;
         private System.Windows.Forms.ColumnHeader columnHeaderMarkerName;

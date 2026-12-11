@@ -21,7 +21,9 @@ namespace TestProject
   /// <summary>
   /// Markers and entities live on the editor's tile layers, for DISPLAY and
   /// SELECTION only: placing puts them on the selected layer, hiding a layer
-  /// hides them and takes them out of every hit test, flattening brings them
+  /// hides them and takes them out of every hit test, the one on the higher
+  /// layer is painted over the ones below it (and the layer list shows the
+  /// layers in that order, topmost first), flattening brings them
   /// down to the Background, and the layer rides along in the project file, the
   /// clone path and the undo snapshots - while the game binary exports every
   /// one of them regardless of any of that.
@@ -221,6 +223,28 @@ namespace TestProject
     private static ContextMenuStrip MoveToLayerMenu( MapEditor Editor )
     {
       return (ContextMenuStrip)FieldOf( Editor, "contextMenuMoveToLayer" ).GetValue( Editor );
+    }
+
+
+
+    /// <summary>
+    /// The row of the layer list that stands for a layer. The list runs
+    /// top-down (topmost layer first, Background last), so a row is found by
+    /// the layer index it carries and never by its position.
+    /// </summary>
+    private static ListViewItem LayerListRow( MapEditor Editor, int LayerIndex )
+    {
+      var list = (ListView)FieldOf( Editor, "listLayers" ).GetValue( Editor );
+      return list.Items.Cast<ListViewItem>().Single( row => ( row.Tag is int layer ) && ( layer == LayerIndex ) );
+    }
+
+
+
+    /// <summary>The popup row of a layer. The popup runs top-down like the layer list.</summary>
+    private static ToolStripMenuItem MenuRowOfLayer( MapEditor Editor, int LayerIndex )
+    {
+      var rows = LayerRows( Editor );
+      return rows[rows.Count - 1 - LayerIndex];
     }
 
 
@@ -663,18 +687,18 @@ namespace TestProject
         // A selected MARKER on layer 2.
         Invoke( editor, "SelectMarker", loaded.Markers[0] );
         Assert.AreEqual( 1, selectedMarkers.Count, "the marker is selected" );
-        list.Items[2].Checked = false;              // the real ItemChecked path
+        LayerListRow( editor, 2 ).Checked = false;  // the real ItemChecked path
         Application.DoEvents();
         Assert.IsFalse( loaded.Layers[2].Visible, "the tick box writes through to the model" );
         Assert.AreEqual( 0, selectedMarkers.Count, "a marker on a hidden layer cannot stay selected" );
 
         // A selected ENTITY on layer 2 (selecting an entity clears the marker
         // selection - one thing is active at a time).
-        list.Items[2].Checked = true;
+        LayerListRow( editor, 2 ).Checked = true;
         Application.DoEvents();
         Invoke( editor, "SelectEntity", loaded.Entities[0] );
         Assert.IsNotNull( selectedEntity.GetValue( editor ), "the entity is selected" );
-        list.Items[2].Checked = false;
+        LayerListRow( editor, 2 ).Checked = false;
         Application.DoEvents();
         Assert.IsNull( selectedEntity.GetValue( editor ), "same for an entity" );
       } );
@@ -941,19 +965,21 @@ namespace TestProject
         Assert.AreEqual( MapProject.Map.DEFAULT_LAYER_COUNT, rows.Count, "one row per layer" );
         for ( int li = 0; li < rows.Count; ++li )
         {
+          var row = MenuRowOfLayer( editor, li );
           if ( li == 1 )
           {
-            Assert.IsFalse( rows[li].Enabled, "the layer it is already on is disabled" );
-            Assert.IsTrue( rows[li].Checked, "and ticked, so the menu shows where it is" );
+            Assert.IsFalse( row.Enabled, "the layer it is already on is disabled" );
+            Assert.IsTrue( row.Checked, "and ticked, so the menu shows where it is" );
           }
           else
           {
-            Assert.IsTrue( rows[li].Enabled, "layer " + li + " is a valid destination" );
-            Assert.IsFalse( rows[li].Checked );
+            Assert.IsTrue( row.Enabled, "layer " + li + " is a valid destination" );
+            Assert.IsFalse( row.Checked );
           }
         }
-        Assert.AreEqual( "Background", rows[0].Text );
-        Assert.AreEqual( "Layer 4", rows[4].Text );
+        CollectionAssert.AreEqual( new[] { "Layer 4", "Layer 3", "Layer 2", "Layer 1", "Background" },
+                                   rows.Select( row => row.Text ).ToArray(),
+                                   "same order as the layer list: topmost layer first, Background last" );
       } );
     }
 
@@ -971,10 +997,9 @@ namespace TestProject
         loaded.Layers[3].Visible = false;
         Invoke( editor, "BuildMoveToLayerMenu", 0, "marker", (Action<int>)( Target => { } ) );
 
-        var rows = LayerRows( editor );
-        StringAssert.Contains( rows[3].Text, "hidden", "a hidden destination says so" );
-        Assert.IsTrue( rows[3].Enabled, "it is still a legal destination" );
-        Assert.IsFalse( rows[2].Text.Contains( "hidden" ) );
+        StringAssert.Contains( MenuRowOfLayer( editor, 3 ).Text, "hidden", "a hidden destination says so" );
+        Assert.IsTrue( MenuRowOfLayer( editor, 3 ).Enabled, "it is still a legal destination" );
+        Assert.IsFalse( MenuRowOfLayer( editor, 2 ).Text.Contains( "hidden" ) );
       } );
     }
 
@@ -993,7 +1018,7 @@ namespace TestProject
         Invoke( editor, "BuildMoveToLayerMenu", marker.LayerIndex, "marker",
                 (Action<int>)( Target => Invoke( editor, "MoveMarkerToLayer", marker, Target ) ) );
 
-        LayerRows( editor )[3].PerformClick();
+        MenuRowOfLayer( editor, 3 ).PerformClick();
         Assert.AreEqual( 3, marker.LayerIndex, "clicking the row moves the marker there" );
       } );
     }
@@ -1073,9 +1098,9 @@ namespace TestProject
     /// <summary>Picks the active layer the way the user does - a click on the layer list row.</summary>
     private static void SelectLayerRow( MapEditor Editor, int LayerIndex )
     {
-      var list = (ListView)FieldOf( Editor, "listLayers" ).GetValue( Editor );
-      list.Items[LayerIndex].Selected = true;
-      list.Items[LayerIndex].Focused  = true;
+      var row = LayerListRow( Editor, LayerIndex );
+      row.Selected = true;
+      row.Focused  = true;
       Application.DoEvents();
       Assert.AreEqual( LayerIndex, (int)FieldOf( Editor, "m_ActiveLayerIndex" ).GetValue( Editor ), "the row click took" );
     }
@@ -1179,6 +1204,340 @@ namespace TestProject
         Invoke( editor, "btnFlattenLayers_Click", null, EventArgs.Empty );
         Assert.AreEqual( 0, loaded.Markers[0].LayerIndex );
         Assert.IsTrue( editor.Modified );
+      } );
+    }
+
+
+
+    // ================================================================
+    // 9. Paint order: the higher layer is the one left showing
+    // ================================================================
+
+    /// <summary>
+    /// BuildProject plus what a pixel check needs: characters 1 and 2 are
+    /// solid blocks, so tile 1 (the Rat's) and tile 2 fill a whole cell with
+    /// their own colour, and a second entity type, the Cat, uses tile 2.
+    /// </summary>
+    private static MapProject BuildPaintProject()
+    {
+      var project = BuildProject();
+      foreach ( int character in new[] { 1, 2 } )
+      {
+        for ( int row = 0; row < 8; ++row )
+        {
+          project.Charsets[0].Charset.Characters[character].Tile.Data.SetU8At( row, 0xFF );
+        }
+      }
+      var cat = new MapProject.EntityType() { ID = 1, Name = "Cat", TagID = 2 };
+      project.EntityTypes.Add( cat );
+      project.Charsets[0].SetEntityTile( cat, 2 );
+      return project;
+    }
+
+
+
+    private static studio::GR.Image.FastImage MapViewPage( MapEditor Editor )
+    {
+      var picture = FieldOf( Editor, "pictureEditor" ).GetValue( Editor );
+      return (studio::GR.Image.FastImage)picture.GetType().GetProperty( "DisplayPage" ).GetValue( picture );
+    }
+
+
+
+    /// <summary>Where the middle of a map cell lands in the map view (nothing scrolled, 8x8 cells).</summary>
+    private static System.Drawing.Point MapViewCellCentre( MapEditor Editor, int CellX, int CellY )
+    {
+      var method = Editor.GetType().GetMethod( "GetMapRenderOffsets", BindingFlags.Instance | BindingFlags.NonPublic );
+      Assert.IsNotNull( method, "GetMapRenderOffsets not found" );
+      var offsets = new object[] { 0, 0 };
+      method.Invoke( Editor, offsets );
+      var centre = new System.Drawing.Point( (int)offsets[0] + CellX * 8 + 4, (int)offsets[1] + CellY * 8 + 4 );
+      var page = MapViewPage( Editor );
+      Assert.IsTrue( ( centre.X < page.Width ) && ( centre.Y < page.Height ), "the cell is inside the map view" );
+      return centre;
+    }
+
+
+
+    /// <summary>What the map view shows in the middle of a cell once the map is repainted.</summary>
+    private static uint MapViewPixel( MapEditor Editor, int CellX, int CellY )
+    {
+      Invoke( Editor, "RedrawMap" );
+      var centre = MapViewCellCentre( Editor, CellX, CellY );
+      return MapViewPage( Editor ).GetPixel( centre.X, centre.Y );
+    }
+
+
+
+    /// <summary>The same for the entity pass of the fullscreen preview, which paints into a map-sized image.</summary>
+    private static uint FullscreenEntityPixel( MapEditor Editor, StudioMapProject.Map Map, int CellX, int CellY )
+    {
+      using ( var image = new studio::GR.Image.FastImage( Map.Tiles.Width * 8, Map.Tiles.Height * 8,
+                                                          studio::GR.Drawing.PixelFormat.Format32bppRgb ) )
+      {
+        Invoke( Editor, "DrawEntitiesToImage", image );
+        return image.GetPixel( CellX * 8 + 4, CellY * 8 + 4 );
+      }
+    }
+
+
+
+    /// <summary>
+    /// The same for the overlay pass, which is where the marker boxes are
+    /// painted. It runs into a buffer the size of the map view, so nothing is
+    /// scaled and a cell lands where MapViewCellCentre says.
+    /// </summary>
+    private static uint OverlayPixel( MapEditor Editor, int CellX, int CellY )
+    {
+      var page = MapViewPage( Editor );
+      var centre = MapViewCellCentre( Editor, CellX, CellY );
+      using ( var target = new studio::GR.Image.FastImage( page.Width, page.Height,
+                                                           studio::GR.Drawing.PixelFormat.Format32bppRgb ) )
+      {
+        Invoke( Editor, "PictureEditor_PostPaint", target );
+        return target.GetPixel( centre.X, centre.Y );
+      }
+    }
+
+
+
+    [TestMethod]
+    public void TestEntitiesPaintBottomLayerFirstAndKeepPlacementOrderOnOneLayer()
+    {
+      var project = BuildProject();
+      var map = project.Maps[0];
+      map.Entities.Add( new MapProject.Entity() { Type = 0, X = 0, Y = 0, LayerIndex = 3, Value1 = 1 } );
+      map.Entities.Add( new MapProject.Entity() { Type = 0, X = 1, Y = 0, LayerIndex = 0, Value1 = 2 } );
+      map.Entities.Add( new MapProject.Entity() { Type = 0, X = 2, Y = 0, LayerIndex = 3, Value1 = 3 } );
+      map.Entities.Add( new MapProject.Entity() { Type = 0, X = 3, Y = 0, LayerIndex = 1, Value1 = 4 } );
+
+      WithEditor( project, ( editor, loaded ) =>
+      {
+        var painted = ( (IEnumerable<StudioMapProject.Entity>)Invoke( editor, "EntitiesInPaintOrder" ) ).ToList();
+        CollectionAssert.AreEqual( new byte[] { 2, 4, 1, 3 }, painted.Select( en => en.Value1 ).ToArray(),
+                                   "Background first, top layer last; the two on layer 3 keep their placement order" );
+        CollectionAssert.AreEqual( new byte[] { 1, 2, 3, 4 }, loaded.Entities.Select( en => en.Value1 ).ToArray(),
+                                   "the list itself is untouched - its order is what the file and the export write" );
+        Assert.IsFalse( editor.Modified, "asking for the paint order is not an edit" );
+      } );
+    }
+
+
+
+    [TestMethod]
+    public void TestMarkersPaintBottomLayerFirstAndKeepPlacementOrderOnOneLayer()
+    {
+      var project = BuildProject();
+      var map = project.Maps[0];
+      map.Markers.Add( new MapProject.Marker() { Type = 0, X = 0, Y = 0, LayerIndex = 4, Value1 = 1 } );
+      map.Markers.Add( new MapProject.Marker() { Type = 0, X = 1, Y = 0, LayerIndex = 2, Value1 = 2 } );
+      map.Markers.Add( new MapProject.Marker() { Type = 0, X = 2, Y = 0, LayerIndex = 0, Value1 = 3 } );
+      map.Markers.Add( new MapProject.Marker() { Type = 0, X = 3, Y = 0, LayerIndex = 2, Value1 = 4 } );
+
+      WithEditor( project, ( editor, loaded ) =>
+      {
+        var painted = ( (IEnumerable<StudioMapProject.Marker>)Invoke( editor, "MarkersInPaintOrder" ) ).ToList();
+        CollectionAssert.AreEqual( new byte[] { 3, 2, 4, 1 }, painted.Select( m => m.Value1 ).ToArray(),
+                                   "Background first, top layer last; the two on layer 2 keep their placement order" );
+        CollectionAssert.AreEqual( new byte[] { 1, 2, 3, 4 }, loaded.Markers.Select( m => m.Value1 ).ToArray(),
+                                   "the list itself is untouched" );
+        Assert.IsFalse( editor.Modified, "asking for the paint order is not an edit" );
+      } );
+    }
+
+
+
+    [TestMethod]
+    public void TestTheMapViewShowsTheEntityOnTheHigherLayerWhicheverWasPlacedFirst()
+    {
+      // The reported case: two entities on one cell. The one placed LAST used
+      // to cover the other, whatever layers the two were on.
+      var project = BuildPaintProject();
+      var map = project.Maps[0];
+      map.Entities.Add( new MapProject.Entity() { Type = 1, X = 1, Y = 1, LayerIndex = 1 } );   // the Cat, placed first
+      map.Entities.Add( new MapProject.Entity() { Type = 0, X = 1, Y = 1, LayerIndex = 2 } );   // the Rat, placed last
+
+      WithEditor( project, ( editor, loaded ) =>
+      {
+        var cat = loaded.Entities[0];
+        var rat = loaded.Entities[1];
+
+        // What each one looks like on its own, read off the real paint path.
+        loaded.Layers[2].Visible = false;
+        uint catColour = MapViewPixel( editor, 1, 1 );
+        loaded.Layers[2].Visible = true;
+        loaded.Layers[1].Visible = false;
+        uint ratColour = MapViewPixel( editor, 1, 1 );
+        loaded.Layers[1].Visible = true;
+        Assert.AreNotEqual( catColour, ratColour, "guard: the two entities are told apart by colour" );
+
+        Assert.AreEqual( ratColour, MapViewPixel( editor, 1, 1 ), "the Rat is on the higher layer" );
+
+        // Raising the Cat above the Rat brings it to the front. This is the
+        // step that changed nothing before.
+        Invoke( editor, "MoveEntityToLayer", cat, 4 );
+        Assert.AreEqual( catColour, MapViewPixel( editor, 1, 1 ), "the Cat is on the higher layer now" );
+
+        // And back below it.
+        Invoke( editor, "MoveEntityToLayer", cat, 0 );
+        Assert.AreEqual( ratColour, MapViewPixel( editor, 1, 1 ), "on the Background the Cat is below the Rat again" );
+
+        Assert.AreSame( cat, loaded.Entities[0], "none of this reorders the list" );
+        Assert.AreSame( rat, loaded.Entities[1] );
+      } );
+    }
+
+
+
+    [TestMethod]
+    public void TestTheFullscreenPreviewStacksEntitiesTheSameWay()
+    {
+      var project = BuildPaintProject();
+      var map = project.Maps[0];
+      map.Entities.Add( new MapProject.Entity() { Type = 1, X = 2, Y = 1, LayerIndex = 3 } );   // the Cat, placed first, on top
+      map.Entities.Add( new MapProject.Entity() { Type = 0, X = 2, Y = 1, LayerIndex = 0 } );   // the Rat, placed last, below
+
+      WithEditor( project, ( editor, loaded ) =>
+      {
+        loaded.Layers[0].Visible = false;
+        uint catColour = FullscreenEntityPixel( editor, loaded, 2, 1 );
+        loaded.Layers[0].Visible = true;
+        loaded.Layers[3].Visible = false;
+        uint ratColour = FullscreenEntityPixel( editor, loaded, 2, 1 );
+        loaded.Layers[3].Visible = true;
+        Assert.AreNotEqual( catColour, ratColour, "guard: the two entities are told apart by colour" );
+
+        Assert.AreEqual( catColour, FullscreenEntityPixel( editor, loaded, 2, 1 ),
+                         "the Cat is on the higher layer, although the Rat was placed after it" );
+      } );
+    }
+
+
+
+    [TestMethod]
+    public void TestTheMarkerBoxOnTheHigherLayerIsTheOneLeftShowing()
+    {
+      var project = BuildProject();
+      var map = project.Maps[0];
+      map.Markers.Add( new MapProject.Marker() { Type = 1, X = 1, Y = 1, LayerIndex = 3 } );   // an Exit, placed first, on top
+      map.Markers.Add( new MapProject.Marker() { Type = 0, X = 1, Y = 1, LayerIndex = 0 } );   // a Door, placed last, below
+
+      WithEditor( project, ( editor, loaded ) =>
+      {
+        // The boxes are only painted with the marker tool on, and no display
+        // filter may sit between the paint and the pixel that is read back.
+        SetToolMode( editor, "MARKER" );
+        ( (Krypton.Toolkit.KryptonCheckBox)FieldOf( editor, "checkFilterEnabled" ).GetValue( editor ) ).Checked = false;
+
+        loaded.Layers[0].Visible = false;
+        uint exitColour = OverlayPixel( editor, 1, 1 );
+        loaded.Layers[0].Visible = true;
+        loaded.Layers[3].Visible = false;
+        uint doorColour = OverlayPixel( editor, 1, 1 );
+        loaded.Layers[3].Visible = true;
+        Assert.AreNotEqual( exitColour, doorColour, "guard: the two marker types are told apart by colour" );
+
+        Assert.AreEqual( exitColour, OverlayPixel( editor, 1, 1 ),
+                         "the Exit is on the higher layer, although the Door was placed after it" );
+
+        Invoke( editor, "MoveMarkerToLayer", loaded.Markers[1], 4 );
+        Assert.AreEqual( doorColour, OverlayPixel( editor, 1, 1 ), "raising the Door above the Exit brings it to the front" );
+      } );
+    }
+
+
+
+    // ================================================================
+    // 10. The layer list runs top-down
+    // ================================================================
+
+    [TestMethod]
+    public void TestTheLayerListShowsTheTopLayerFirstAndTheBackgroundLast()
+    {
+      WithEditor( BuildProject(), ( editor, loaded ) =>
+      {
+        var list = (ListView)FieldOf( editor, "listLayers" ).GetValue( editor );
+        CollectionAssert.AreEqual( new[] { "Layer 4", "Layer 3", "Layer 2", "Layer 1", "Background" },
+                                   list.Items.Cast<ListViewItem>().Select( row => row.Text ).ToArray(),
+                                   "the layer drawn last is the first row, the Background is the last" );
+        CollectionAssert.AreEqual( new[] { 4, 3, 2, 1, 0 },
+                                   list.Items.Cast<ListViewItem>().Select( row => (int)row.Tag ).ToArray(),
+                                   "every row carries the index of its layer" );
+        CollectionAssert.AreEqual( new[] { "Background", "Layer 1", "Layer 2", "Layer 3", "Layer 4" },
+                                   loaded.Layers.Select( layer => layer.Name ).ToArray(),
+                                   "the layers themselves keep their order - only the list is turned around" );
+        Assert.IsTrue( list.Items[4].Selected, "a new map starts on the Background, which is the last row now" );
+        Assert.IsTrue( ( list.Items[0].Bounds.Top >= list.ClientRectangle.Top ) && ( list.Items[4].Bounds.Bottom <= list.ClientRectangle.Bottom ),
+                       "all the rows are in view, so the Background is not scrolled out at the bottom: rows end at "
+                       + list.Items[4].Bounds.Bottom + ", the list at " + list.ClientRectangle.Bottom );
+        Assert.IsFalse( editor.Modified );
+      } );
+    }
+
+
+
+    [TestMethod]
+    public void TestALayerListRowActsOnItsOwnLayer()
+    {
+      // Both ends of the list, where a row number and a layer index are the
+      // furthest apart: the first row is the top layer, the last the Background.
+      WithEditor( BuildProject(), ( editor, loaded ) =>
+      {
+        var list = (ListView)FieldOf( editor, "listLayers" ).GetValue( editor );
+        var activeLayer = FieldOf( editor, "m_ActiveLayerIndex" );
+
+        list.Items[0].Selected = true;                // the real SelectedIndexChanged path
+        Application.DoEvents();
+        Assert.AreEqual( 4, (int)activeLayer.GetValue( editor ), "the first row is the top layer" );
+        Assert.AreEqual( 4, loaded.SelectedLayerIndex, "and that is what the map remembers" );
+        list.Items[4].Selected = true;
+        Application.DoEvents();
+        Assert.AreEqual( 0, (int)activeLayer.GetValue( editor ), "the last row is the Background" );
+        Assert.AreEqual( 0, loaded.SelectedLayerIndex );
+        Assert.IsFalse( editor.Modified, "picking a layer is navigation, not an edit" );
+
+        list.Items[0].Checked = false;                // the real ItemChecked path
+        Application.DoEvents();
+        Assert.IsFalse( loaded.Layers[4].Visible, "unticking the first row hides the top layer" );
+        Assert.IsTrue( loaded.Layers[0].Visible, "and leaves the Background alone" );
+        list.Items[4].Checked = false;
+        Application.DoEvents();
+        Assert.IsFalse( loaded.Layers[0].Visible, "unticking the last row hides the Background" );
+        list.Items[0].Checked = true;
+        Application.DoEvents();
+        Assert.IsTrue( loaded.Layers[4].Visible, "ticking the first row shows the top layer again" );
+        Assert.IsTrue( editor.Modified, "showing or hiding a layer is an edit" );
+      } );
+    }
+
+
+
+    [TestMethod]
+    public void TestOpeningAProjectSelectsAndTicksTheRowsOfTheRightLayers()
+    {
+      // The saved state has to land on the rows of the right layers, and
+      // filling the list must not count as an edit - the tick boxes are the
+      // classic way for a project to open already modified.
+      var project = BuildProject();
+      var map = project.Maps[0];
+      map.SelectedLayerIndex = 1;
+      map.Layers[3].Visible = false;
+
+      WithEditor( project, ( editor, loaded ) =>
+      {
+        var list = (ListView)FieldOf( editor, "listLayers" ).GetValue( editor );
+        Assert.AreEqual( 1, (int)FieldOf( editor, "m_ActiveLayerIndex" ).GetValue( editor ), "the saved active layer" );
+        Assert.AreEqual( 1, list.SelectedItems.Count );
+        Assert.AreEqual( "Layer 1", list.SelectedItems[0].Text, "its row is the selected one" );
+        Assert.AreEqual( 3, list.SelectedIndices[0], "which is the fourth row from the top" );
+
+        foreach ( ListViewItem row in list.Items )
+        {
+          int layer = (int)row.Tag;
+          Assert.AreEqual( layer != 3, row.Checked, "the tick box of layer " + layer );
+          Assert.AreEqual( layer != 3, loaded.Layers[layer].Visible, "filling the list left layer " + layer + " alone" );
+        }
+        Assert.IsFalse( editor.Modified, "opening a project never marks it modified" );
       } );
     }
   }

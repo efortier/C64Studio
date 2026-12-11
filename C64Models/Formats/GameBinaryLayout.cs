@@ -18,7 +18,7 @@ namespace RetroDevStudio.Formats
     /// <summary>Length of the binary in bytes (no load-address prefix).</summary>
     public int                            Length = 0;
     public int                            MarkerStride = 11;
-    public int                            EntityStride = 9;
+    public int                            EntityStride = MapProject.GAME_BINARY_ENTITY_STRIDE;
     /// <summary>Tile count of compacted charset 0 (header byte $01).</summary>
     public int                            TileCount = 0;
     /// <summary>Offset of the charset directory (header word $3F).</summary>
@@ -27,6 +27,12 @@ namespace RetroDevStudio.Formats
     public List<GameBinaryMapLayout>      Maps = new List<GameBinaryMapLayout>();
     /// <summary>The file's string table in table order (per-map files hold only their own map's strings).</summary>
     public List<GameBinaryStringRecord>   Strings = new List<GameBinaryStringRecord>();
+    /// <summary>Offset of the entity archetype property records (the end of the file when no type is placed); -1 until written.</summary>
+    public int                            EntityPropertiesOffset = -1;
+    /// <summary>Bytes per archetype property record (MapProject.EntityPropertyLayout).</summary>
+    public int                            EntityPropertyRecordSize = 0;
+    /// <summary>One record per entity type placed in the file, in file order (TagID, then ID).</summary>
+    public List<GameBinaryEntityPropertyRecord> EntityPropertyRecords = new List<GameBinaryEntityPropertyRecord>();
   }
 
 
@@ -76,7 +82,7 @@ namespace RetroDevStudio.Formats
 
 
 
-  /// <summary>One 9-byte entity record of a game binary.</summary>
+  /// <summary>One 11-byte entity record of a game binary.</summary>
   public class GameBinaryEntityRecord
   {
     /// <summary>Byte 0: post-sort position in the map's entity table.</summary>
@@ -86,7 +92,19 @@ namespace RetroDevStudio.Formats
     public byte                           Tag = 0;
     /// <summary>Byte 4: the type's tile in the map's charset as written ($FF = the type has no tile there, 0 = unknown type).</summary>
     public byte                           Tile = 0;
+    /// <summary>Bytes 9/10: file-relative offset of the type's archetype property record (0 = unknown type).</summary>
+    public int                            PropertiesOffset = 0;
     public MapProject.Entity              Entity = null;
+  }
+
+
+
+  /// <summary>One entity type's archetype property record in a game binary.</summary>
+  public class GameBinaryEntityPropertyRecord
+  {
+    public MapProject.EntityType          Type = null;
+    /// <summary>File-relative offset of the record (GameBinaryLayout.EntityPropertyRecordSize bytes).</summary>
+    public int                            Offset = 0;
   }
 
 

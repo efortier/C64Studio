@@ -158,6 +158,37 @@ namespace RetroDevStudio.Documents
     }
 
     /// <summary>
+    /// The order markers and entities are PAINTED in: bottom layer first
+    /// (Background = 0), topmost layer last, so where several share a cell the
+    /// one on the higher layer covers the ones below - the same stacking
+    /// RedrawMap gives the characters. On ONE layer the order of placement (the
+    /// list order) is kept, which is how everything was painted before the
+    /// layers existed; OrderBy is a stable sort.
+    ///
+    /// PAINTING ONLY. The lists themselves are never reordered: their order is
+    /// what the project file and the export write. Every site that paints
+    /// marker boxes or entity tiles goes through these two - grep for
+    /// InPaintOrder to audit them. Visibility is not their business: the paint
+    /// loops still ask IsOnVisibleLayer.
+    /// </summary>
+    private IEnumerable<Formats.MapProject.Marker> MarkersInPaintOrder()
+    {
+      if ( m_CurrentMap == null )
+      {
+        return Enumerable.Empty<Formats.MapProject.Marker>();
+      }
+      return m_CurrentMap.Markers.OrderBy( m => m.LayerIndex );
+    }
+    private IEnumerable<Formats.MapProject.Entity> EntitiesInPaintOrder()
+    {
+      if ( m_CurrentMap == null )
+      {
+        return Enumerable.Empty<Formats.MapProject.Entity>();
+      }
+      return m_CurrentMap.Entities.OrderBy( en => en.LayerIndex );
+    }
+
+    /// <summary>
     /// The entity selection has to follow the display gate: an entity that is
     /// no longer shown (its layer unticked, or no longer the active layer with
     /// "Show only when layer selected" on) cannot stay selected, or the
@@ -181,6 +212,13 @@ namespace RetroDevStudio.Documents
     /// trigger each other. Ensures the map has its default layers first. Handlers
     /// are detached during the rebuild so populating doesn't fire ItemChecked /
     /// SelectedIndexChanged.
+    ///
+    /// The rows run TOP-DOWN, the way the layers stack on the map: the first
+    /// row is the topmost layer (drawn last), the Background is the last row.
+    /// That order is DISPLAY ONLY - m_CurrentMap.Layers keeps its order, and
+    /// with it every saved layer index. So a row NUMBER is never a layer
+    /// index: each row carries its layer's index in Tag, and the two helpers
+    /// below are the only way from a row to its layer and back.
     /// </summary>
     private void RefreshLayerList()
     {
@@ -216,19 +254,22 @@ namespace RetroDevStudio.Documents
         }
         listLayers.BeginUpdate();
         listLayers.Items.Clear();
-        for ( int i = 0; i < m_CurrentMap.Layers.Count; ++i )
+        // Topmost layer first, Background last.
+        for ( int i = m_CurrentMap.Layers.Count - 1; i >= 0; --i )
         {
           var lay = m_CurrentMap.Layers[i];
           string name = string.IsNullOrEmpty( lay.Name ) ? ( "Layer " + i ) : lay.Name;
           var item = new System.Windows.Forms.ListViewItem( name );
+          item.Tag = i;
           item.Checked = lay.Visible;
           listLayers.Items.Add( item );
         }
-        if ( ( m_ActiveLayerIndex >= 0 ) && ( m_ActiveLayerIndex < listLayers.Items.Count ) )
+        var activeRow = RowOfLayer( m_ActiveLayerIndex );
+        if ( activeRow != null )
         {
-          listLayers.Items[m_ActiveLayerIndex].Selected = true;
-          listLayers.Items[m_ActiveLayerIndex].Focused  = true;
-          listLayers.Items[m_ActiveLayerIndex].EnsureVisible();
+          activeRow.Selected = true;
+          activeRow.Focused  = true;
+          activeRow.EnsureVisible();
         }
         listLayers.EndUpdate();
       }
@@ -239,13 +280,43 @@ namespace RetroDevStudio.Documents
       }
     }
 
+    /// <summary>
+    /// The layer a row of the layer list stands for, or -1 when the row
+    /// carries none. See RefreshLayerList: the list runs top-down, so the
+    /// layer comes from the row's Tag and never from the row's position.
+    /// </summary>
+    private static int LayerIndexOfRow( System.Windows.Forms.ListViewItem Row )
+    {
+      if ( ( Row != null )
+      &&   ( Row.Tag is int layerIndex ) )
+      {
+        return layerIndex;
+      }
+      return -1;
+    }
+
+    /// <summary>The row of the layer list that stands for a layer, or null when there is none.</summary>
+    private System.Windows.Forms.ListViewItem RowOfLayer( int LayerIndex )
+    {
+      foreach ( System.Windows.Forms.ListViewItem row in listLayers.Items )
+      {
+        if ( LayerIndexOfRow( row ) == LayerIndex )
+        {
+          return row;
+        }
+      }
+      return null;
+    }
+
     private void listLayers_SelectedIndexChanged( object sender, EventArgs e )
     {
       // Selecting a row picks the active drawing layer. ListView raises a
       // transient empty selection mid-change; ignore it and keep the last index.
-      if ( listLayers.SelectedIndices.Count > 0 )
+      // The layer is the row's own (LayerIndexOfRow), not the row's position.
+      int selectedLayer = ( listLayers.SelectedItems.Count > 0 ) ? LayerIndexOfRow( listLayers.SelectedItems[0] ) : -1;
+      if ( selectedLayer >= 0 )
       {
-        m_ActiveLayerIndex = listLayers.SelectedIndices[0];
+        m_ActiveLayerIndex = selectedLayer;
         // Persist the choice on the map so it rides along with the next save.
         // No SetModified() — picking the active layer is navigation, not an edit
         // (same rule as the last-selected tab).
@@ -269,7 +340,8 @@ namespace RetroDevStudio.Documents
     private void listLayers_ItemChecked( object sender, System.Windows.Forms.ItemCheckedEventArgs e )
     {
       if ( m_CurrentMap == null ) return;
-      int idx = e.Item.Index;
+      // The row's own layer, not the row's position (the list runs top-down).
+      int idx = LayerIndexOfRow( e.Item );
       if ( ( idx < 0 ) || ( idx >= m_CurrentMap.Layers.Count ) ) return;
       // ItemChecked fires AFTER the toggle, so e.Item.Checked is the new state.
       // No-op when the model already matches: ListView BUFFERS items added
@@ -289,6 +361,8 @@ namespace RetroDevStudio.Documents
       // something the user cannot see.
       RevalidateMarkerSelection();
       DropHiddenEntitySelection();
+      // Markers on a hidden layer are no navigation targets.
+      UpdateMarkerNavigationButtonsEnabled();
       SetModified();
       RedrawMap();
       Redraw();
@@ -1946,7 +2020,9 @@ namespace RetroDevStudio.Documents
       if ( ( m_CurrentMap != null )
       &&   ( m_ToolMode == ToolMode.MARKER ) )
       {
-        foreach ( var marker in m_CurrentMap.Markers )
+        // Bottom layer first: the boxes are solid, so where markers share a
+        // cell the one on the higher layer has to be the one left showing.
+        foreach ( var marker in MarkersInPaintOrder() )
         {
           if ( !IsOnVisibleLayer( marker ) )
           {
@@ -6307,6 +6383,8 @@ namespace RetroDevStudio.Documents
                    pictureEditor.Invalidate();
                    Modified = true;
                    UpdateMarkerOutOfBoundsLabel();
+                   // The new marker may link to the selected one.
+                   UpdateMarkerNavigationButtonsEnabled();
                  }
                }
              }
@@ -7708,6 +7786,9 @@ namespace RetroDevStudio.Documents
       // ====== Entities overlay (drawn on top of the tile layer) ======
       // Toggleable via the "Show Entities" checkbox; reuses the tile renderer
       // so multi-cell entity tiles render at full size on the entity's anchor.
+      // Painted bottom layer first (EntitiesInPaintOrder): the characters are
+      // opaque, so where entities share a cell the one on the higher layer
+      // covers the one below, whichever was placed first.
       if ( ( checkShowEntities != null )
       &&   ( checkShowEntities.Checked ) )
       {
@@ -7720,7 +7801,7 @@ namespace RetroDevStudio.Documents
           CharMode        = m_CurrentMap.AlternativeMode
         };
 
-        foreach ( var entity in m_CurrentMap.Entities )
+        foreach ( var entity in EntitiesInPaintOrder() )
         {
           if ( !IsOnVisibleLayer( entity ) ) continue;
           var type = m_MapProject.EntityTypes.FirstOrDefault( t => t.ID == entity.Type );
@@ -8064,6 +8145,7 @@ namespace RetroDevStudio.Documents
 
       RefreshMarkerTypes();
       RefreshEntityTypes();
+      RefreshEntityPropertyList();
       RefreshEntityTileCombo();
       RefreshMapStrings();
       RefreshCustomExportList( -1 );
@@ -11051,6 +11133,9 @@ namespace RetroDevStudio.Documents
         {
           marker.LayerIndex = 0;
         }
+        // Markers that sat on a hidden layer became reachable (or the other
+        // way round, with a hidden Background).
+        UpdateMarkerNavigationButtonsEnabled();
       }
       if ( hasUpperEntities )
       {
@@ -11475,6 +11560,7 @@ namespace RetroDevStudio.Documents
       }
       m_CurrentMap.Markers = shiftedMarkers;
       UpdateMarkerOutOfBoundsLabel();
+      UpdateMarkerNavigationButtonsEnabled();
 
       // Entities are strictly in-map; in non-roll mode anything past the
       // bounds is dropped, in roll mode it wraps.
@@ -14549,6 +14635,7 @@ namespace RetroDevStudio.Documents
       RedrawMap();
       pictureEditor.Invalidate();
       UpdateMarkerOutOfBoundsLabel();
+      UpdateMarkerNavigationButtonsEnabled();
       UpdateEntityCountLabel();
       SetModified();
     }
@@ -16767,6 +16854,7 @@ namespace RetroDevStudio.Documents
     /// into a full-map image produced by RenderFullMapToImage — the same
     /// overlay the editor's RedrawMap paints above the tile layers, minus the
     /// editor-only concerns (scroll offsets, fog-of-war, ENTITY-mode dim).
+    /// Same paint order too (EntitiesInPaintOrder: bottom layer first).
     /// The fullscreen preview calls this when Show Entities is checked.
     /// </summary>
     private void DrawEntitiesToImage( GR.Image.IImage fullImage )
@@ -16784,7 +16872,7 @@ namespace RetroDevStudio.Documents
         CharMode        = m_CurrentMap.AlternativeMode
       };
 
-      foreach ( var entity in m_CurrentMap.Entities )
+      foreach ( var entity in EntitiesInPaintOrder() )
       {
         if ( !IsOnVisibleLayer( entity ) )
         {
@@ -17059,7 +17147,8 @@ namespace RetroDevStudio.Documents
         + "  Add        Shift + click an empty cell\r\n"
         + "  Select     Click the marker\r\n"
         + "  Move       Click and drag the marker (on or off the map)\r\n"
-        + "  Resize     Shift + drag the marker, or the H+/H-/V+/V- buttons\r\n"
+        + "  Resize     Shift + drag the marker, or Width/Height +/- in the Markers panel\r\n"
+        + "  Navigate   Select a marker, then the left/right arrows on the marker toolbar follow its link\r\n"
         + "  Delete     Select the marker, then press Delete\r\n"
         + "  Deselect   Click an empty cell, or press Escape\r\n"
         + "\r\n"
@@ -21116,6 +21205,7 @@ namespace RetroDevStudio.Documents
        RedrawMap();
        SetModified();
        UpdateMarkerOutOfBoundsLabel();
+       UpdateMarkerNavigationButtonsEnabled();
        // Deleting the TRIGGER_SPRITE_ANIM type un-links every sprite.
        UpdateSpritePanelControlsState();
     }
@@ -21643,6 +21733,8 @@ namespace RetroDevStudio.Documents
       m_SelectedMarker.LinkID   = newLinkID;
       SetModified();
       pictureEditor.Invalidate();
+      // Both navigation arrows are derived from exactly these two fields.
+      UpdateMarkerNavigationButtonsEnabled();
     }
 
 
@@ -22251,13 +22343,19 @@ namespace RetroDevStudio.Documents
           && ( m_SelectedEntity != null );
       }
 
-      // Marker resize buttons (H+/H-/V+/V-) follow the same rule as the
-      // marker Delete button — a marker must be selected in MARKER mode.
-      bool canResizeMarker = ( m_ToolMode == ToolMode.MARKER ) && ( m_SelectedMarker != null );
+      // Marker resize buttons (Width +/-, Height +/- in the sidebar's Markers
+      // panel) follow the same rule as the marker Delete button — a marker
+      // must be selected in MARKER mode. They live outside the marker toolbar
+      // that SetMapEditingControlsEnabled locks as a whole while a revision
+      // is shown, so the read-only view is part of their own rule.
+      bool canResizeMarker = ( m_ToolMode == ToolMode.MARKER ) && ( m_SelectedMarker != null ) && IsMapEditable;
       if ( btnMarkerWidthInc  != null ) btnMarkerWidthInc.Enabled  = canResizeMarker;
       if ( btnMarkerWidthDec  != null ) btnMarkerWidthDec.Enabled  = canResizeMarker;
       if ( btnMarkerHeightInc != null ) btnMarkerHeightInc.Enabled = canResizeMarker;
       if ( btnMarkerHeightDec != null ) btnMarkerHeightDec.Enabled = canResizeMarker;
+
+      // The link navigation arrows follow the selection and the tool mode too.
+      UpdateMarkerNavigationButtonsEnabled();
     }
 
 
@@ -22462,7 +22560,9 @@ namespace RetroDevStudio.Documents
     /// also tells the user where it currently is; every other row moves it.
     /// Rows are rebuilt on every open: the handlers then close over the right
     /// object, and the list follows Layers.Count - adding a layer needs no
-    /// change here.
+    /// change here. The rows run top-down like the layer list (topmost layer
+    /// first, Background last); each row closes over its own layer index, so
+    /// nothing depends on the row's position.
     /// </summary>
     private void BuildMoveToLayerMenu( int CurrentLayer, string What, Action<int> MoveTo )
     {
@@ -22471,7 +22571,7 @@ namespace RetroDevStudio.Documents
       header.Enabled = false;
       contextMenuMoveToLayer.Items.Add( header );
       contextMenuMoveToLayer.Items.Add( new System.Windows.Forms.ToolStripSeparator() );
-      for ( int li = 0; li < m_CurrentMap.Layers.Count; ++li )
+      for ( int li = m_CurrentMap.Layers.Count - 1; li >= 0; --li )
       {
         int targetLayer = li;
         var lay = m_CurrentMap.Layers[li];
@@ -22509,6 +22609,7 @@ namespace RetroDevStudio.Documents
       DocumentInfo.UndoManager.AddUndoTask( new Undo.UndoMapMarkersChange( this, m_CurrentMap ) );
       Marker.LayerIndex = TargetLayer;
       RevalidateMarkerSelection();
+      UpdateMarkerNavigationButtonsEnabled();
       SetModified();
       RedrawMap();
       Redraw();
@@ -22626,16 +22727,18 @@ namespace RetroDevStudio.Documents
 
 
     /// <summary>
-    /// Resize the selected marker by (DeltaW, DeltaH) — backs the H+/H-/V+/V-
-    /// toolbar buttons. Minimum size is 1x1. Growing is rejected when the new
-    /// footprint would run past the map edge or overlap another marker;
+    /// Resize the selected marker by (DeltaW, DeltaH) — backs the Width +/-
+    /// and Height +/- buttons of the sidebar's Markers panel. Minimum size is
+    /// 1x1. Growing is rejected when the new footprint would run past the map
+    /// edge or overlap another marker;
     /// shrinking can never violate either, so it is always allowed. One undo
     /// snapshot is taken so Ctrl+Z reverts the resize.
     /// </summary>
     private void ResizeSelectedMarker( int DeltaW, int DeltaH )
     {
-      if ( m_CurrentMap == null )
+      if ( !IsMapEditable )
       {
+        // No map, or a read-only revision is showing.
         return;
       }
       if ( m_SelectedMarker == null )
@@ -22711,6 +22814,339 @@ namespace RetroDevStudio.Documents
     {
       ResizeSelectedMarker( 0, -1 );
     }
+
+
+
+    // ===================== Marker link navigation =====================
+    // The two arrow buttons on the marker toolbar walk a marker's trigger
+    // chain. Forward (right arrow): from the selected marker to the marker it
+    // links to - the one whose ID is the selected marker's "Link to ID".
+    // Back (left arrow): to a marker that links to the selected one - a
+    // marker whose "Link to ID" is the selected marker's ID. IDs are per map,
+    // so navigation stays on the current map.
+    //
+    // Navigation is looking around: it changes the selection and the scroll
+    // position, never the map's data - no undo step, no SetModified.
+
+    /// <summary>
+    /// The marker the navigation arrows start from: the single selected
+    /// marker, provided it is a live, visible marker of the current map.
+    /// Null during a multi-selection (m_SelectedMarker is null then), outside
+    /// MARKER mode, and for a stale reference left behind by an undo (which
+    /// replaces the map's marker instances).
+    /// </summary>
+    private Formats.MapProject.Marker MarkerNavigationOrigin()
+    {
+      if ( ( m_CurrentMap == null )
+      ||   ( m_ToolMode != ToolMode.MARKER )
+      ||   ( m_SelectedMarker == null )
+      ||   ( !m_CurrentMap.Markers.Contains( m_SelectedMarker ) )
+      ||   ( !IsOnVisibleLayer( m_SelectedMarker ) ) )
+      {
+        return null;
+      }
+      return m_SelectedMarker;
+    }
+
+
+
+    /// <summary>
+    /// Where the Back arrow can go from Origin: every OTHER marker of the
+    /// current map whose "Link to ID" is Origin's ID. ID 0 means "no ID", so
+    /// nothing can link to a marker without one. Markers on hidden layers
+    /// cannot be selected (IsOnVisibleLayer is the selection gate) and are
+    /// left out. Ordered top to bottom, then left to right, so a list the
+    /// user is asked to pick from reads like the map.
+    /// </summary>
+    private List<Formats.MapProject.Marker> MarkersLinkingTo( Formats.MapProject.Marker Origin )
+    {
+      var result = new List<Formats.MapProject.Marker>();
+      if ( ( m_CurrentMap == null )
+      ||   ( Origin == null )
+      ||   ( Origin.LinkID == 0 ) )
+      {
+        return result;
+      }
+      foreach ( var marker in m_CurrentMap.Markers )
+      {
+        if ( ( marker != Origin )
+        &&   ( marker.LinkToID == Origin.LinkID )
+        &&   ( IsOnVisibleLayer( marker ) ) )
+        {
+          result.Add( marker );
+        }
+      }
+      return result.OrderBy( m => m.Y ).ThenBy( m => m.X ).ToList();
+    }
+
+
+
+    /// <summary>
+    /// Where the Forward arrow can go from Origin: every OTHER marker of the
+    /// current map whose ID is Origin's "Link to ID" (0 = no link). Normally
+    /// that is one marker; several only when an ID was given to more than one
+    /// marker by hand. Same hidden-layer rule and order as MarkersLinkingTo.
+    /// </summary>
+    private List<Formats.MapProject.Marker> MarkersLinkedFrom( Formats.MapProject.Marker Origin )
+    {
+      var result = new List<Formats.MapProject.Marker>();
+      if ( ( m_CurrentMap == null )
+      ||   ( Origin == null )
+      ||   ( Origin.LinkToID == 0 ) )
+      {
+        return result;
+      }
+      foreach ( var marker in m_CurrentMap.Markers )
+      {
+        if ( ( marker != Origin )
+        &&   ( marker.LinkID == Origin.LinkToID )
+        &&   ( IsOnVisibleLayer( marker ) ) )
+        {
+          result.Add( marker );
+        }
+      }
+      return result.OrderBy( m => m.Y ).ThenBy( m => m.X ).ToList();
+    }
+
+
+
+    /// <summary>
+    /// Enabled state of the two navigation arrows, derived purely from data.
+    /// Both need a single selected marker in MARKER mode. Back also needs a
+    /// marker that links to it; Forward needs the selected marker to have a
+    /// "Link to ID" (whether a marker with that ID exists is looked up on the
+    /// click). Called whenever the selection, the tool mode, a link field,
+    /// the marker list or a layer's visibility changes. Public because marker
+    /// undo/redo (UndoMapMarkersChange.Apply) changes all of that too.
+    /// </summary>
+    public void UpdateMarkerNavigationButtonsEnabled()
+    {
+      var origin = MarkerNavigationOrigin();
+      if ( btnMarkerNavigateBack != null )
+      {
+        btnMarkerNavigateBack.Enabled = ( origin != null ) && ( MarkersLinkingTo( origin ).Count > 0 );
+      }
+      if ( btnMarkerNavigateForward != null )
+      {
+        btnMarkerNavigateForward.Enabled = ( origin != null ) && ( origin.LinkToID > 0 );
+      }
+    }
+
+
+
+    private void btnMarkerNavigateBack_Click( object sender, EventArgs e )
+    {
+      // An undo since the marker was selected replaced the marker instances -
+      // drop a stale selection first, like every consumer of the selection.
+      RevalidateMarkerSelection();
+      var origin = MarkerNavigationOrigin();
+      var candidates = MarkersLinkingTo( origin );
+      if ( candidates.Count == 0 )
+      {
+        // Nothing links here (anymore): bring the button back in line.
+        UpdateMarkerNavigationButtonsEnabled();
+        return;
+      }
+      NavigateToOneOf( candidates,
+                       candidates.Count + " markers link to marker ID " + origin.LinkID
+                       + ". Which one do you want to go back to?" );
+    }
+
+
+
+    private void btnMarkerNavigateForward_Click( object sender, EventArgs e )
+    {
+      RevalidateMarkerSelection();
+      var origin = MarkerNavigationOrigin();
+      if ( ( origin == null )
+      ||   ( origin.LinkToID == 0 ) )
+      {
+        UpdateMarkerNavigationButtonsEnabled();
+        return;
+      }
+      var candidates = MarkersLinkedFrom( origin );
+      if ( candidates.Count == 0 )
+      {
+        // "Link to ID" points at nothing that can be selected - say so
+        // instead of silently doing nothing.
+        bool onHiddenLayer = m_CurrentMap.Markers.Any( m => ( m != origin ) && ( m.LinkID == origin.LinkToID ) );
+        ReportMarkerNavigationFailed( onHiddenLayer
+                                      ? "The marker with ID " + origin.LinkToID + " is on a hidden layer"
+                                      : "No marker with ID " + origin.LinkToID + " on this map" );
+        return;
+      }
+      NavigateToOneOf( candidates,
+                       candidates.Count + " markers have ID " + origin.LinkToID
+                       + ". Which one do you want to go to?" );
+    }
+
+
+
+    /// <summary>
+    /// Goes to the only candidate, or asks which one when there are several
+    /// (Question is the headline of that dialog). Cancelling the question
+    /// leaves the selection where it was.
+    /// </summary>
+    private void NavigateToOneOf( List<Formats.MapProject.Marker> Candidates, string Question )
+    {
+      var target = Candidates[0];
+      if ( Candidates.Count > 1 )
+      {
+        target = AskWhichMarkerToGoTo( Question, Candidates );
+        if ( ( target == null )
+        ||   ( !Candidates.Contains( target ) ) )
+        {
+          return;
+        }
+      }
+      NavigateToMarker( target );
+    }
+
+
+
+    /// <summary>
+    /// Makes Target the selected ("current") marker - exactly what clicking
+    /// it does - and scrolls it into view when it is off screen.
+    /// </summary>
+    private void NavigateToMarker( Formats.MapProject.Marker Target )
+    {
+      SelectMarker( Target );
+      ScrollMarkerIntoView( Target );
+    }
+
+
+
+    /// <summary>
+    /// The question when a navigation arrow has several markers to go to (a
+    /// test answers it silently): the picked marker, or null when cancelled.
+    /// </summary>
+    protected virtual Formats.MapProject.Marker AskWhichMarkerToGoTo( string Question, List<Formats.MapProject.Marker> Candidates )
+    {
+      var rows = new List<string[]>();
+      foreach ( var candidate in Candidates )
+      {
+        rows.Add( DescribeMarkerForChoice( candidate ) );
+      }
+      using ( var dlg = new Dialogs.DlgChooseMarker( Core, Question, rows ) )
+      {
+        dlg.ShowDialog( this.FindForm() );
+        if ( ( dlg.ChosenIndex < 0 )
+        ||   ( dlg.ChosenIndex >= Candidates.Count ) )
+        {
+          return null;
+        }
+        return Candidates[dlg.ChosenIndex];
+      }
+    }
+
+
+
+    /// <summary>One row of the "which marker" question: ID, type, position, layer, values 1-4.</summary>
+    private string[] DescribeMarkerForChoice( Formats.MapProject.Marker Marker )
+    {
+      var type = m_MapProject.MarkerTypes.FirstOrDefault( t => t.ID == Marker.Type );
+      string layerName = "";
+      if ( ( Marker.LayerIndex >= 0 )
+      &&   ( Marker.LayerIndex < m_CurrentMap.Layers.Count ) )
+      {
+        layerName = m_CurrentMap.Layers[Marker.LayerIndex].Name;
+      }
+      if ( string.IsNullOrEmpty( layerName ) )
+      {
+        layerName = "Layer " + Marker.LayerIndex;
+      }
+      return new string[]
+      {
+        Marker.LinkID.ToString(),
+        ( type != null ) ? type.Name : ( "Type " + Marker.Type ),
+        Marker.X + ", " + Marker.Y,
+        layerName,
+        Marker.Value1 + ", " + Marker.Value2 + ", " + Marker.Value3 + ", " + Marker.Value4
+      };
+    }
+
+
+
+    /// <summary>Tells the user why a navigation arrow went nowhere (a test reads it silently).</summary>
+    protected virtual void ReportMarkerNavigationFailed( string Message )
+    {
+      System.Media.SystemSounds.Beep.Play();
+      labelEditInfo.Text = Message;
+    }
+
+
+
+    /// <summary>
+    /// Scrolls the map so Marker's footprint is on screen; does nothing when
+    /// it already is. View state only, like dragging the scrollbars. A marker
+    /// parked further off the map than the scrollbars reach is approached as
+    /// far as they go.
+    /// </summary>
+    private void ScrollMarkerIntoView( Formats.MapProject.Marker Marker )
+    {
+      if ( ( m_CurrentMap == null )
+      ||   ( Marker == null )
+      ||   ( pictureEditor.DisplayPage == null )
+      ||   ( pictureEditor.DisplayPage.Width == 0 )
+      ||   ( pictureEditor.DisplayPage.Height == 0 ) )
+      {
+        return;
+      }
+      GetMapRenderOffsets( out int renderOffsetX, out int renderOffsetY );
+      int newOffsetX = ScrollOffsetShowingCells( Marker.X, Math.Max( 1, Marker.Width ), m_CurEditorOffsetX,
+                                                 Math.Max( 1, m_CurrentMap.TileSpacingX ) * 8, renderOffsetX,
+                                                 pictureEditor.DisplayPage.Width, mapHScroll.Maximum );
+      int newOffsetY = ScrollOffsetShowingCells( Marker.Y, Math.Max( 1, Marker.Height ), m_CurEditorOffsetY,
+                                                 Math.Max( 1, m_CurrentMap.TileSpacingY ) * 8, renderOffsetY,
+                                                 pictureEditor.DisplayPage.Height, mapVScroll.Maximum );
+      if ( ( newOffsetX == m_CurEditorOffsetX )
+      &&   ( newOffsetY == m_CurEditorOffsetY ) )
+      {
+        return;
+      }
+      // Setting Value raises no Scroll event - same as the mouse wheel path,
+      // the offsets are taken over by hand and the map is redrawn once.
+      mapHScroll.Value = newOffsetX;
+      mapVScroll.Value = newOffsetY;
+      m_CurEditorOffsetX = mapHScroll.Value;
+      m_CurEditorOffsetY = mapVScroll.Value;
+      RedrawMap();
+      Redraw();
+      pictureEditor.Invalidate();
+    }
+
+
+
+    /// <summary>
+    /// The scroll offset (in cells) that shows the cell span [Cell, Cell +
+    /// CellCount) in a view ViewPixels wide. CurrentOffset comes back
+    /// untouched when the span is fully visible already; otherwise the span
+    /// is centred (left-aligned when it is wider than the view), within the
+    /// scroll range 0..MaxOffset. A cell is drawn at RenderOffset + (cell -
+    /// offset) * CellPixels - the renderer's own formula; RenderOffset is the
+    /// gap that centres a map smaller than the view.
+    /// </summary>
+    private static int ScrollOffsetShowingCells( int Cell, int CellCount, int CurrentOffset, int CellPixels,
+                                                 int RenderOffset, int ViewPixels, int MaxOffset )
+    {
+      int spanPixels = CellCount * CellPixels;
+      int left = RenderOffset + ( Cell - CurrentOffset ) * CellPixels;
+      if ( ( left >= 0 )
+      &&   ( left + spanPixels <= ViewPixels ) )
+      {
+        return CurrentOffset;
+      }
+      int wantedLeft = Math.Max( 0, ( ViewPixels - spanPixels ) / 2 );
+      int offset = Cell - FloorDiv( wantedLeft - RenderOffset, CellPixels );
+      if ( RenderOffset + ( Cell - offset ) * CellPixels < 0 )
+      {
+        // Rounding put the span's first cell just left of the view.
+        --offset;
+      }
+      return Math.Max( 0, Math.Min( offset, MaxOffset ) );
+    }
+
+    // ================= end marker link navigation =================
 
 
 
@@ -23544,6 +23980,297 @@ namespace RetroDevStudio.Documents
     // Entities tab + per-map placement via the Entity tool).
     // ================================================================
 
+    // ------------------------------------------------------------------
+    // Entities tab: archetype properties (MapProject.EntityProperties, the
+    // values in EntityType.PropertyValues). The list on the right is the
+    // schema - add / update / delete / reorder commit on their buttons, like
+    // the type fields - and the property grid below the type fields edits
+    // the selected type's values through an EntityTypePropertyBag. Like the
+    // rest of this tab, none of it is undoable.
+    // ------------------------------------------------------------------
+
+    private static readonly string[] s_EntityPropertyKindNames = { "Bool", "Byte", "Word" };
+
+
+
+    private MapProject.EntityProperty SelectedEntityProperty()
+    {
+      if ( listEntityProperties.SelectedItems.Count != 1 )
+      {
+        return null;
+      }
+      return listEntityProperties.SelectedItems[0].Tag as MapProject.EntityProperty;
+    }
+
+
+
+    /// <summary>
+    /// Rebuilds the schema list (name, kind, symbol and the offset / mask the
+    /// export gives each property), keeps the selected property, then
+    /// rebinds the type grid since the rows it shows come from the schema.
+    /// The selection handler is detached: it only fills the fields, which a
+    /// refresh must not overwrite.
+    /// </summary>
+    private void RefreshEntityPropertyList()
+    {
+      if ( m_MapProject == null )
+      {
+        return;
+      }
+      var selected = SelectedEntityProperty();
+      listEntityProperties.SelectedIndexChanged -= listEntityProperties_SelectedIndexChanged;
+      try
+      {
+        listEntityProperties.BeginUpdate();
+        listEntityProperties.Items.Clear();
+        int recordSize;
+        var fields = m_MapProject.EntityPropertyLayout( out recordSize );
+        foreach ( var property in m_MapProject.EntityProperties )
+        {
+          var field = fields.Find( f => f.Property == property );
+          var item  = new ListViewItem( property.Name ?? "" );
+          item.SubItems.Add( EntityPropertyKindName( property.Kind ) );
+          item.SubItems.Add( property.ExportSymbol ?? "" );
+          item.SubItems.Add( ( field != null ) ? "$" + field.Offset.ToString( "X2" ) : "" );
+          item.SubItems.Add( ( ( field != null ) && ( field.BitMask != 0 ) ) ? "%" + Convert.ToString( field.BitMask, 2 ).PadLeft( 8, '0' ) : "" );
+          item.Tag = property;
+          item.Selected = ( property == selected );
+          listEntityProperties.Items.Add( item );
+        }
+        listEntityProperties.EndUpdate();
+      }
+      finally
+      {
+        listEntityProperties.SelectedIndexChanged += listEntityProperties_SelectedIndexChanged;
+      }
+      SetEntityPropertyEditorEnabled();
+      RefreshEntityTypePropertyGrid( SelectedEntityTypes() );
+    }
+
+
+
+    private static string EntityPropertyKindName( MapProject.EntityPropertyKind Kind )
+    {
+      int index = (int)Kind;
+      return ( ( index >= 0 ) && ( index < s_EntityPropertyKindNames.Length ) ) ? s_EntityPropertyKindNames[index] : "Byte";
+    }
+
+
+
+    /// <summary>Binds the grid to the one selected type (a bag over its values), or to nothing.</summary>
+    private void RefreshEntityTypePropertyGrid( List<MapProject.EntityType> SelectedTypes )
+    {
+      if ( ( m_MapProject == null )
+      ||   ( SelectedTypes == null )
+      ||   ( SelectedTypes.Count != 1 ) )
+      {
+        propertyGridEntityType.SelectedObject = null;
+        return;
+      }
+      propertyGridEntityType.SelectedObject = new EntityTypePropertyBag( m_MapProject, SelectedTypes[0], SetModified );
+    }
+
+
+
+    /// <summary>Update / Delete / Up / Down follow the selected property (Up and Down also its position).</summary>
+    private void SetEntityPropertyEditorEnabled()
+    {
+      var property = SelectedEntityProperty();
+      int index    = ( property != null ) ? m_MapProject.EntityProperties.IndexOf( property ) : -1;
+      btnUpdateEntityProperty.Enabled = ( property != null );
+      btnDeleteEntityProperty.Enabled = ( property != null );
+      btnEntityPropertyUp.Enabled     = ( index > 0 );
+      btnEntityPropertyDown.Enabled   = ( index >= 0 ) && ( index < m_MapProject.EntityProperties.Count - 1 );
+    }
+
+
+
+    private void listEntityProperties_SelectedIndexChanged( object sender, EventArgs e )
+    {
+      SetEntityPropertyEditorEnabled();
+      var property = SelectedEntityProperty();
+      if ( property == null )
+      {
+        return;
+      }
+      editEntityPropertyName.Text        = property.Name ?? "";
+      comboEntityPropertyKind.SelectedIndex = Math.Max( 0, Math.Min( comboEntityPropertyKind.Items.Count - 1, (int)property.Kind ) );
+      editEntityPropertySymbol.Text      = property.ExportSymbol ?? "";
+      editEntityPropertyDescription.Text = property.Description ?? "";
+    }
+
+
+
+    /// <summary>The kind the combo shows (Byte when nothing is picked).</summary>
+    private MapProject.EntityPropertyKind EntityPropertyKindFromCombo()
+    {
+      int index = comboEntityPropertyKind.SelectedIndex;
+      if ( ( index < 0 )
+      ||   ( index >= s_EntityPropertyKindNames.Length ) )
+      {
+        return MapProject.EntityPropertyKind.BYTE;
+      }
+      return (MapProject.EntityPropertyKind)index;
+    }
+
+
+
+    /// <summary>The fields as a property: an empty name is numbered, an empty symbol is made from the name.</summary>
+    private void ReadEntityPropertyFields( MapProject.EntityProperty Property )
+    {
+      string name = ( editEntityPropertyName.Text ?? "" ).Trim();
+      if ( name.Length == 0 )
+      {
+        name = "Property " + ( m_MapProject.EntityProperties.Count + 1 );
+      }
+      string symbol = ( editEntityPropertySymbol.Text ?? "" ).Trim();
+      if ( symbol.Length == 0 )
+      {
+        symbol = MapProject.EntityPropertySymbolFromName( name );
+      }
+      Property.Name         = name;
+      Property.Kind         = EntityPropertyKindFromCombo();
+      Property.ExportSymbol = symbol;
+      Property.Description  = editEntityPropertyDescription.Text ?? "";
+    }
+
+
+
+    private void SelectEntityPropertyRow( MapProject.EntityProperty Property )
+    {
+      foreach ( ListViewItem item in listEntityProperties.Items )
+      {
+        item.Selected = ( item.Tag == Property );
+      }
+      if ( listEntityProperties.SelectedItems.Count > 0 )
+      {
+        listEntityProperties.SelectedItems[0].EnsureVisible();
+      }
+    }
+
+
+
+    private void btnAddEntityProperty_Click( DecentForms.ControlBase Sender )
+    {
+      if ( m_MapProject == null )
+      {
+        return;
+      }
+      var property = new MapProject.EntityProperty();
+      property.ID = m_MapProject.NextEntityPropertyID();
+      ReadEntityPropertyFields( property );
+      m_MapProject.EntityProperties.Add( property );
+      RefreshEntityPropertyList();
+      SelectEntityPropertyRow( property );
+      SetModified();
+    }
+
+
+
+    private void btnUpdateEntityProperty_Click( DecentForms.ControlBase Sender )
+    {
+      var property = SelectedEntityProperty();
+      if ( property == null )
+      {
+        return;
+      }
+      ReadEntityPropertyFields( property );
+      // A kind with a smaller range clamps what the types already hold.
+      foreach ( var type in m_MapProject.EntityTypes )
+      {
+        MapProject.SetEntityPropertyValue( type, property, MapProject.EntityPropertyValueOf( type, property ) );
+      }
+      RefreshEntityPropertyList();
+      SetModified();
+    }
+
+
+
+    private void btnDeleteEntityProperty_Click( DecentForms.ControlBase Sender )
+    {
+      var property = SelectedEntityProperty();
+      if ( property == null )
+      {
+        return;
+      }
+      int typesWithValues = m_MapProject.EntityTypes.Count( t => MapProject.EntityPropertyValueOf( t, property ) != 0 );
+      if ( typesWithValues > 0 )
+      {
+        var confirm = System.Windows.Forms.MessageBox.Show(
+          "Are you sure you want to delete the entity property '" + property.Name + "'?\r\n\r\n"
+          + typesWithValues + " entity type" + ( typesWithValues == 1 ? " has" : "s have" ) + " a value for it; those values are lost.",
+          "Delete entity property",
+          System.Windows.Forms.MessageBoxButtons.YesNo,
+          System.Windows.Forms.MessageBoxIcon.Warning );
+        if ( confirm != System.Windows.Forms.DialogResult.Yes )
+        {
+          return;
+        }
+      }
+      DeleteEntityProperty( property );
+    }
+
+
+
+    /// <summary>Removes Property and every type's value of it; the next row takes the selection.</summary>
+    private void DeleteEntityProperty( MapProject.EntityProperty Property )
+    {
+      int index = m_MapProject.EntityProperties.IndexOf( Property );
+      if ( index < 0 )
+      {
+        return;
+      }
+      m_MapProject.EntityProperties.RemoveAt( index );
+      m_MapProject.PruneEntityPropertyValues();
+      RefreshEntityPropertyList();
+      if ( m_MapProject.EntityProperties.Count > 0 )
+      {
+        SelectEntityPropertyRow( m_MapProject.EntityProperties[Math.Min( index, m_MapProject.EntityProperties.Count - 1 )] );
+      }
+      SetModified();
+    }
+
+
+
+    private void btnEntityPropertyUp_Click( DecentForms.ControlBase Sender )
+    {
+      MoveEntityProperty( -1 );
+    }
+
+
+
+    private void btnEntityPropertyDown_Click( DecentForms.ControlBase Sender )
+    {
+      MoveEntityProperty( 1 );
+    }
+
+
+
+    /// <summary>Moves the selected property one row up (-1) or down (+1): the schema order is the export order.</summary>
+    private void MoveEntityProperty( int Delta )
+    {
+      var property = SelectedEntityProperty();
+      if ( property == null )
+      {
+        return;
+      }
+      int index  = m_MapProject.EntityProperties.IndexOf( property );
+      int target = index + Delta;
+      if ( ( index < 0 )
+      ||   ( target < 0 )
+      ||   ( target >= m_MapProject.EntityProperties.Count ) )
+      {
+        return;
+      }
+      m_MapProject.EntityProperties[index]  = m_MapProject.EntityProperties[target];
+      m_MapProject.EntityProperties[target] = property;
+      RefreshEntityPropertyList();
+      SelectEntityPropertyRow( property );
+      SetModified();
+    }
+
+
+
     private void RefreshEntityTypes()
     {
       int savedComboIndex = comboEntityTypes.SelectedIndex;
@@ -23911,6 +24638,7 @@ namespace RetroDevStudio.Documents
       btnDeleteEntityType.Enabled = ( types.Count >= 1 );
       btnUpdateEntityType.Enabled = ( types.Count == 1 );
       SetEntityTypeEditorEnabled( types.Count == 1 );
+      RefreshEntityTypePropertyGrid( types );
       if ( types.Count != 1 ) return;
 
       var type = types[0];
@@ -23952,6 +24680,7 @@ namespace RetroDevStudio.Documents
       // The two helper buttons feed the spinners above — same gate.
       btnEntityTileFromSelection.Enabled = Enabled;
       btnFindNextEntityTagID.Enabled     = Enabled;
+      propertyGridEntityType.Enabled     = Enabled;
     }
 
 
@@ -24329,6 +25058,7 @@ namespace RetroDevStudio.Documents
       collapsiblePanel2.Visible = !outline;
       collapsiblePanelFogOfWar.Visible = !outline;
       collapsiblePanelSprites.Visible = !outline;
+      collapsiblePanelMarkers.Visible = !outline;
 
       flowOutlineTools.Visible = outline;
       flowOutlineOptions.Visible = outline;

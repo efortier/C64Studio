@@ -121,7 +121,7 @@ namespace TestProject
       int loTable = Binary.UInt16At( 0x31 );
       int hiTable = Binary.UInt16At( 0x33 );
       int records = Binary.ByteAt( loTable + Map ) | ( Binary.ByteAt( hiTable + Map ) << 8 );
-      return Binary.ByteAt( records + Record * 9 + 4 );
+      return Binary.ByteAt( records + Record * 11 + 4 );
     }
 
 

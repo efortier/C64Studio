@@ -171,6 +171,41 @@ namespace RetroDevStudio.Formats
       /// type with the tile of its OWN charset.
       /// </summary>
       public int        PreviewCharsetIndex = 0;
+      /// <summary>
+      /// This type's archetype property values by EntityProperty.ID (a BOOL
+      /// as 0/1). No entry = the default 0 / false, which is also how
+      /// SetEntityPropertyValue stores a 0. Saved after the type's other
+      /// fields in its MAP_ENTITY_TYPES chunk; values of properties the
+      /// project no longer has are dropped on load and on delete.
+      /// </summary>
+      public Dictionary<int, int> PropertyValues = new Dictionary<int, int>();
+    };
+
+    /// <summary>Value kinds of an archetype property; the numbers are the saved codes.</summary>
+    public enum EntityPropertyKind
+    {
+      BOOL = 0,
+      BYTE = 1,
+      WORD = 2
+    };
+
+    /// <summary>
+    /// One archetype property every entity type has a value of (see
+    /// EntityProperties). The per-type value lives in
+    /// EntityType.PropertyValues under this property's ID. The game-binary
+    /// export writes each type's values as one record (EntityPropertyLayout:
+    /// numeric properties first, then the BOOLs as bits) and the entity-labels
+    /// sidecar names the property's byte offset, ENTITY_PROP_&lt;ExportSymbol&gt;,
+    /// plus ENTITY_PROP_&lt;ExportSymbol&gt;_MASK for a BOOL.
+    /// </summary>
+    public class EntityProperty
+    {
+      public int                ID = 0;
+      public string             Name = "";
+      public EntityPropertyKind Kind = EntityPropertyKind.BYTE;
+      public string             ExportSymbol = "";
+      /// <summary>Editor-only help text (the property grid's help pane).</summary>
+      public string             Description = "";
     };
 
     /// <summary>
@@ -981,6 +1016,8 @@ namespace RetroDevStudio.Formats
     public List<MapCharset>             Charsets = new List<MapCharset>() { new MapCharset() };
     public List<MarkerType>             MarkerTypes = new List<MarkerType>();
     public List<EntityType>             EntityTypes = new List<EntityType>();
+    /// <summary>The archetype properties every entity type has a value of, in schema (= export) order.</summary>
+    public List<EntityProperty>         EntityProperties = new List<EntityProperty>();
     public List<MapString>              MapStrings = new List<MapString>();
     /// <summary>The custom text exports in list order (see CustomExport).</summary>
     public List<CustomExport>           CustomExports = new List<CustomExport>();
@@ -1457,6 +1494,289 @@ namespace RetroDevStudio.Formats
       {
         cs.EntityTiles.Remove( Type.ID );
       }
+    }
+
+
+
+    /// <summary>Bytes per entity record in the game binary (MAP_ENTITY_SIZE).</summary>
+    public const int GAME_BINARY_ENTITY_STRIDE = 11;
+    /// <summary>Largest archetype property record: the game reads it through an 8-bit offset.</summary>
+    public const int ENTITY_PROPERTY_RECORD_MAX_SIZE = 256;
+
+
+
+    /// <summary>One property's place in an archetype property record (see EntityPropertyLayout).</summary>
+    public class EntityPropertyField
+    {
+      public EntityProperty Property = null;
+      /// <summary>Byte offset in the record (ENTITY_PROP_&lt;symbol&gt;).</summary>
+      public int            Offset = 0;
+      /// <summary>Bytes the value takes: 2 for a WORD (little-endian), else 1 (a BOOL shares its flag byte).</summary>
+      public int            Size = 1;
+      /// <summary>BOOL only: its bit in the flag byte (ENTITY_PROP_&lt;symbol&gt;_MASK); 0 for the others.</summary>
+      public byte           BitMask = 0;
+    };
+
+
+
+    /// <summary>
+    /// Where each property sits in an archetype property record, which is the
+    /// same for every type: the numeric properties first, in schema order
+    /// (BYTE = 1 byte, WORD = 2 bytes little-endian), then the BOOL
+    /// properties as bits, eight per byte in schema order, bit 0 first.
+    /// Returned in record order; RecordSize is the record's byte count.
+    /// </summary>
+    public List<EntityPropertyField> EntityPropertyLayout( out int RecordSize )
+    {
+      var fields = new List<EntityPropertyField>();
+      int offset = 0;
+      foreach ( var property in EntityProperties )
+      {
+        if ( property.Kind == EntityPropertyKind.BOOL )
+        {
+          continue;
+        }
+        int size = ( property.Kind == EntityPropertyKind.WORD ) ? 2 : 1;
+        fields.Add( new EntityPropertyField() { Property = property, Offset = offset, Size = size } );
+        offset += size;
+      }
+      int flagIndex = 0;
+      foreach ( var property in EntityProperties )
+      {
+        if ( property.Kind != EntityPropertyKind.BOOL )
+        {
+          continue;
+        }
+        fields.Add( new EntityPropertyField()
+        {
+          Property = property,
+          Offset   = offset + flagIndex / 8,
+          Size     = 1,
+          BitMask  = (byte)( 1 << ( flagIndex % 8 ) )
+        } );
+        ++flagIndex;
+      }
+      RecordSize = offset + ( flagIndex + 7 ) / 8;
+      return fields;
+    }
+
+
+
+    /// <summary>The largest value a property of Kind holds (BOOL: 1).</summary>
+    public static int EntityPropertyMaxValue( EntityPropertyKind Kind )
+    {
+      switch ( Kind )
+      {
+        case EntityPropertyKind.BOOL:
+          return 1;
+        case EntityPropertyKind.WORD:
+          return 65535;
+        default:
+          return 255;
+      }
+    }
+
+
+
+    /// <summary>Type's value of Property: 0 / false without an entry, clamped to the kind's range.</summary>
+    public static int EntityPropertyValueOf( EntityType Type, EntityProperty Property )
+    {
+      int value;
+      if ( ( Type == null )
+      ||   ( Property == null )
+      ||   ( !Type.PropertyValues.TryGetValue( Property.ID, out value ) ) )
+      {
+        return 0;
+      }
+      return Math.Max( 0, Math.Min( EntityPropertyMaxValue( Property.Kind ), value ) );
+    }
+
+
+
+    /// <summary>Sets Type's value of Property, clamped to the kind's range; the default 0 / false is stored as "no entry".</summary>
+    public static void SetEntityPropertyValue( EntityType Type, EntityProperty Property, int Value )
+    {
+      if ( ( Type == null )
+      ||   ( Property == null ) )
+      {
+        return;
+      }
+      Value = Math.Max( 0, Math.Min( EntityPropertyMaxValue( Property.Kind ), Value ) );
+      if ( Value == 0 )
+      {
+        Type.PropertyValues.Remove( Property.ID );
+      }
+      else
+      {
+        Type.PropertyValues[Property.ID] = Value;
+      }
+    }
+
+
+
+    /// <summary>Drops every type's values of properties that are not in EntityProperties (a deleted property's ID may be reused).</summary>
+    public void PruneEntityPropertyValues()
+    {
+      var liveIds = new HashSet<int>();
+      foreach ( var property in EntityProperties )
+      {
+        liveIds.Add( property.ID );
+      }
+      foreach ( var type in EntityTypes )
+      {
+        var stale = new List<int>();
+        foreach ( int id in type.PropertyValues.Keys )
+        {
+          if ( !liveIds.Contains( id ) )
+          {
+            stale.Add( id );
+          }
+        }
+        foreach ( int id in stale )
+        {
+          type.PropertyValues.Remove( id );
+        }
+      }
+    }
+
+
+
+    /// <summary>The ID for a new archetype property: one past the largest in use, 0 for the first.</summary>
+    public int NextEntityPropertyID()
+    {
+      int next = 0;
+      foreach ( var property in EntityProperties )
+      {
+        next = Math.Max( next, property.ID + 1 );
+      }
+      return next;
+    }
+
+
+
+    /// <summary>
+    /// An export symbol made from a property name: letters and digits
+    /// upper-cased, every other run of characters one underscore, a leading
+    /// underscore when it would start with a digit ("Max health" gives
+    /// MAX_HEALTH). "" for a name without letters or digits.
+    /// </summary>
+    public static string EntityPropertySymbolFromName( string Name )
+    {
+      var sb = new StringBuilder();
+      bool separatorPending = false;
+      foreach ( char c in ( Name ?? "" ) )
+      {
+        if ( ( ( c >= 'a' ) && ( c <= 'z' ) )
+        ||   ( ( c >= 'A' ) && ( c <= 'Z' ) )
+        ||   ( ( c >= '0' ) && ( c <= '9' ) ) )
+        {
+          if ( ( separatorPending )
+          &&   ( sb.Length > 0 ) )
+          {
+            sb.Append( '_' );
+          }
+          separatorPending = false;
+          sb.Append( char.ToUpperInvariant( c ) );
+        }
+        else
+        {
+          separatorPending = true;
+        }
+      }
+      string symbol = sb.ToString();
+      if ( ( symbol.Length > 0 )
+      &&   ( symbol[0] >= '0' )
+      &&   ( symbol[0] <= '9' ) )
+      {
+        symbol = "_" + symbol;
+      }
+      return symbol;
+    }
+
+
+
+    /// <summary>Type's archetype property record (EntityPropertyLayout order, RecordSize bytes).</summary>
+    public GR.Memory.ByteBuffer BuildEntityPropertyRecord( EntityType Type )
+    {
+      int recordSize;
+      var fields = EntityPropertyLayout( out recordSize );
+      var record = new GR.Memory.ByteBuffer( (uint)recordSize, 0 );
+      foreach ( var field in fields )
+      {
+        int value = EntityPropertyValueOf( Type, field.Property );
+        if ( field.BitMask != 0 )
+        {
+          if ( value != 0 )
+          {
+            record.SetU8At( field.Offset, (byte)( record.ByteAt( field.Offset ) | field.BitMask ) );
+          }
+        }
+        else if ( field.Size == 2 )
+        {
+          record.SetU16At( field.Offset, (ushort)value );
+        }
+        else
+        {
+          record.SetU8At( field.Offset, (byte)value );
+        }
+      }
+      return record;
+    }
+
+
+
+    /// <summary>
+    /// What stops a game-binary export: a property without an export symbol,
+    /// with one that is not a label, with one another property (or, through
+    /// the ENTITY_ prefix, an entity type) already has, or a record over
+    /// ENTITY_PROPERTY_RECORD_MAX_SIZE bytes. Empty when the export may go.
+    /// </summary>
+    public List<string> GetEntityPropertyErrors()
+    {
+      var errors = new List<string>();
+      var labelRegex = new System.Text.RegularExpressions.Regex( "^[A-Za-z_][A-Za-z0-9_]*$" );
+      var owners = new Dictionary<string, EntityProperty>( StringComparer.Ordinal );
+      foreach ( var property in EntityProperties )
+      {
+        string symbol = property.ExportSymbol ?? "";
+        string name   = string.IsNullOrEmpty( property.Name ) ? "(unnamed)" : property.Name;
+        if ( symbol.Length == 0 )
+        {
+          errors.Add( "entity property '" + name + "' has no export symbol - set one on the Entities tab" );
+          continue;
+        }
+        if ( !labelRegex.IsMatch( symbol ) )
+        {
+          errors.Add( "entity property '" + name + "' has the export symbol '" + symbol
+                    + "', which is not a valid label (letters, digits and _ only, not starting with a digit)" );
+          continue;
+        }
+        EntityProperty owner;
+        if ( owners.TryGetValue( symbol, out owner ) )
+        {
+          errors.Add( "entity properties '" + owner.Name + "' and '" + name + "' both have the export symbol '" + symbol + "'" );
+          continue;
+        }
+        owners[symbol] = property;
+        foreach ( var type in EntityTypes )
+        {
+          // Type labels are ENTITY_<symbol>, property labels ENTITY_PROP_<symbol>[_MASK].
+          if ( ( type.ExportSymbol == "PROP_" + symbol )
+          ||   ( type.ExportSymbol == "PROP_" + symbol + "_MASK" ) )
+          {
+            errors.Add( "entity property '" + name + "' and entity type '" + type.Name
+                      + "' would both define the label ENTITY_" + type.ExportSymbol );
+          }
+        }
+      }
+      int recordSize;
+      EntityPropertyLayout( out recordSize );
+      if ( recordSize > ENTITY_PROPERTY_RECORD_MAX_SIZE )
+      {
+        errors.Add( "the entity property record is " + recordSize + " bytes; it must fit in "
+                  + ENTITY_PROPERTY_RECORD_MAX_SIZE + " (the game reads it through an 8-bit offset)" );
+      }
+      return errors;
     }
 
 
@@ -2251,6 +2571,18 @@ namespace RetroDevStudio.Formats
         chunkProjectData.Append( chunkMarkerType.ToBuffer() );
       }
 
+      foreach ( var property in EntityProperties )
+      {
+        GR.IO.FileChunk chunkProperty = new GR.IO.FileChunk( FileChunkConstants.MAP_ENTITY_PROPERTY );
+        chunkProperty.AppendI32( property.ID );
+        chunkProperty.AppendU8( (byte)property.Kind );
+        Util.AppendStringUTF8( chunkProperty, property.Name ?? "" );
+        Util.AppendStringUTF8( chunkProperty, property.ExportSymbol ?? "" );
+        Util.AppendStringUTF8( chunkProperty, property.Description ?? "" );
+        // New fields go AFTER Description, read with a position guard.
+        chunkProjectData.Append( chunkProperty.ToBuffer() );
+      }
+
       foreach ( var entityType in EntityTypes )
       {
         GR.IO.FileChunk chunkEntityType = new GR.IO.FileChunk( FileChunkConstants.MAP_ENTITY_TYPES );
@@ -2265,6 +2597,16 @@ namespace RetroDevStudio.Formats
         // Appended for PreviewCharsetIndex — editor preview only, never
         // exported. Older readers stop after TagID and keep the default 0.
         chunkEntityType.AppendU8( (byte)Math.Max( 0, Math.Min( 255, entityType.PreviewCharsetIndex ) ) );
+        // Appended for the archetype property values: a count, then
+        // (property ID, value) pairs in ID order. Older readers stop before it.
+        var valueIds = new List<int>( entityType.PropertyValues.Keys );
+        valueIds.Sort();
+        chunkEntityType.AppendI32( valueIds.Count );
+        foreach ( int propertyId in valueIds )
+        {
+          chunkEntityType.AppendI32( propertyId );
+          chunkEntityType.AppendI32( entityType.PropertyValues[propertyId] );
+        }
         chunkProjectData.Append( chunkEntityType.ToBuffer() );
       }
 
@@ -2989,7 +3331,43 @@ namespace RetroDevStudio.Formats
                       {
                         eType.PreviewCharsetIndex = subChunkReader.ReadUInt8();
                       }
+                      if ( subChunkReader.Size - subChunkReader.Position >= 4 )
+                      {
+                        // Appended archetype property values: a count, then
+                        // (property ID, value) pairs. Values of properties the
+                        // project does not define are dropped once every chunk
+                        // is read (PruneEntityPropertyValues - the definitions
+                        // may follow in the file).
+                        int valueCount = subChunkReader.ReadInt32();
+                        for ( int vi = 0; vi < valueCount; ++vi )
+                        {
+                          if ( subChunkReader.Size - subChunkReader.Position < 8 )
+                          {
+                            break;
+                          }
+                          int propertyId = subChunkReader.ReadInt32();
+                          eType.PropertyValues[propertyId] = subChunkReader.ReadInt32();
+                        }
+                      }
                       EntityTypes.Add( eType );
+                    }
+                    break;
+                  case FileChunkConstants.MAP_ENTITY_PROPERTY:
+                    {
+                      // Layout: see FileChunkConstants.MAP_ENTITY_PROPERTY.
+                      var property = new EntityProperty();
+                      property.ID           = subChunkReader.ReadInt32();
+                      property.Kind         = (EntityPropertyKind)subChunkReader.ReadUInt8();
+                      property.Name         = Util.ReadStringUTF8( subChunkReader );
+                      property.ExportSymbol = Util.ReadStringUTF8( subChunkReader );
+                      property.Description  = Util.ReadStringUTF8( subChunkReader );
+                      // Fields appended after Description are read here with
+                      // "if ( subChunkReader.Position < subChunkReader.Size )".
+                      if ( !Enum.IsDefined( typeof( EntityPropertyKind ), property.Kind ) )
+                      {
+                        property.Kind = EntityPropertyKind.BYTE;
+                      }
+                      EntityProperties.Add( property );
                     }
                     break;
                   case FileChunkConstants.MAP_STRING:
@@ -3406,6 +3784,9 @@ namespace RetroDevStudio.Formats
           Charsets[ci].SetEntityTile( pair.Key, pair.Value );
         }
       }
+      // Values of archetype properties the project does not define go: a
+      // deleted property's ID may be reused by a later one.
+      PruneEntityPropertyValues();
       var liveEntityTypeIds = new HashSet<int>();
       foreach ( var type in EntityTypes )
       {
@@ -5541,6 +5922,21 @@ namespace RetroDevStudio.Formats
       // It never changes a byte of the binary.
       var buf = new GR.Memory.ByteBuffer();
 
+      // The archetype property schema has to be exportable before a byte is
+      // written (ExportAsGameBinaryFiles checks it once up front; this covers
+      // the direct callers).
+      var propertyErrors = GetEntityPropertyErrors();
+      if ( propertyErrors.Count > 0 )
+      {
+        Errors.AddRange( propertyErrors );
+        return null;
+      }
+      // Every entity type placed on a map of this file gets one archetype
+      // property record at the end; each entity record's bytes 9/10 are
+      // patched with its type's record offset once the records are written.
+      var usedEntityTypes       = new HashSet<EntityType>();
+      var entityPropertyPatches = new List<EntityPropertyPatch>();
+
       // Every pointer written below is a FILE-RELATIVE OFFSET — the distance in
       // bytes from the start of this binary (the header begins at offset 0). The
       // runtime is responsible for adding wherever it loaded the file to, so the
@@ -5559,7 +5955,7 @@ namespace RetroDevStudio.Formats
       // 21 x 2-byte offset placeholders (+$04 .. +$2D)
       for ( int i = 0; i < 21; ++i )
         buf.AppendU16( 0 );
-      buf.AppendU8( 9 );    // +$2E entity_stride (bytes per entity record: index, tag, x, y, tile, value1, value2, enabled, triggered)
+      buf.AppendU8( GAME_BINARY_ENTITY_STRIDE );    // +$2E entity_stride (bytes per entity record: index, tag, x, y, tile, value1, value2, enabled, triggered, props_lo, props_hi)
       // 3 x 2-byte entity offset placeholders (+$2F .. +$34)
       for ( int i = 0; i < 3; ++i )
         buf.AppendU16( 0 );
@@ -6052,6 +6448,7 @@ namespace RetroDevStudio.Formats
           // Precompute (entity, tagId, tileIndex) once so we can sort + emit
           // without re-doing the EntityType lookup per field.
           var entityTriples = new List<KeyValuePair<Entity, ushort>>( map.Entities.Count );
+          var typeByEntity  = new Dictionary<Entity, EntityType>();
           foreach ( var entity in map.Entities )
           {
             byte tagId = 0;
@@ -6060,6 +6457,8 @@ namespace RetroDevStudio.Formats
             {
               if ( et.ID == entity.Type )
               {
+                typeByEntity[entity] = et;
+                usedEntityTypes.Add( et );
                 tagId = (byte)et.TagID;
                 // The type's tile in THIS map's charset, written raw: "none"
                 // stays $FF as it always did (GetEntityTileExportWarnings
@@ -6093,17 +6492,26 @@ namespace RetroDevStudio.Formats
             buf.AppendU8( entity.Value2 );
             buf.AppendU8( (byte)( entity.Enabled ? 1 : 0 ) );
             buf.AppendU8( (byte)( entity.Triggered ? 1 : 0 ) );
+            // Bytes 9/10: the file-relative offset of the type's archetype
+            // property record, patched once the records are written.
+            int propsPatchPos = (int)buf.Length;
+            buf.AppendU16( 0 );
+            EntityType recordType;
+            typeByEntity.TryGetValue( entity, out recordType );
+            GameBinaryEntityRecord layoutRecord = null;
             if ( mapLayout != null )
             {
-              mapLayout.Entities.Add( new GameBinaryEntityRecord()
+              layoutRecord = new GameBinaryEntityRecord()
               {
                 Index  = entityIndex,
-                Offset = entitiesAddr + entityIndex * 9,
+                Offset = entitiesAddr + entityIndex * GAME_BINARY_ENTITY_STRIDE,
                 Tag    = tagId,
                 Tile   = tileIdx,
                 Entity = entity
-              } );
+              };
+              mapLayout.Entities.Add( layoutRecord );
             }
+            entityPropertyPatches.Add( new EntityPropertyPatch() { Position = propsPatchPos, Type = recordType, Record = layoutRecord } );
             ++entityIndex;
           }
         }
@@ -6188,6 +6596,51 @@ namespace RetroDevStudio.Formats
         buf.SetU8At( HDR_MAP_STRING_COUNT, (byte)count );
       }
 
+      // ========== ENTITY ARCHETYPE PROPERTY RECORDS ==========
+      //
+      // After everything else: one record per entity type placed on a map of
+      // this file, in TagID (then ID) order, laid out by EntityPropertyLayout
+      // (the numeric properties, then the BOOLs as bits). Every entity
+      // record's bytes 9/10 (MAP_ENTITY_PROPS_LO/HI) get the file-relative
+      // offset of its type's record; an entity of an unknown type keeps 0.
+      // Without properties the records are empty and every pointer is the
+      // end of the file. ENTITY_PROP_* in the entity labels sidecar are the
+      // offsets (and masks) inside a record.
+      int propertyRecordSize;
+      EntityPropertyLayout( out propertyRecordSize );
+      var recordTypes = new List<EntityType>( usedEntityTypes );
+      recordTypes.Sort( ( a, b ) => ( a.TagID != b.TagID ) ? a.TagID.CompareTo( b.TagID ) : a.ID.CompareTo( b.ID ) );
+      var recordOffsets = new Dictionary<EntityType, int>();
+      if ( Capture != null )
+      {
+        Capture.EntityPropertiesOffset   = (int)buf.Length;
+        Capture.EntityPropertyRecordSize = propertyRecordSize;
+      }
+      foreach ( var type in recordTypes )
+      {
+        int recordOffset = (int)buf.Length;
+        recordOffsets[type] = recordOffset;
+        buf.Append( BuildEntityPropertyRecord( type ) );
+        if ( Capture != null )
+        {
+          Capture.EntityPropertyRecords.Add( new GameBinaryEntityPropertyRecord() { Type = type, Offset = recordOffset } );
+        }
+      }
+      foreach ( var patch in entityPropertyPatches )
+      {
+        int recordOffset = 0;
+        if ( ( patch.Type != null )
+        &&   ( recordOffsets.ContainsKey( patch.Type ) ) )
+        {
+          recordOffset = recordOffsets[patch.Type];
+        }
+        buf.SetU16At( patch.Position, (ushort)recordOffset );
+        if ( patch.Record != null )
+        {
+          patch.Record.PropertiesOffset = recordOffset;
+        }
+      }
+
       // Every pointer in the file is 16-bit; a bigger binary would have wrapped
       // silently. (The form's optional 2-byte load address is added afterwards
       // and is not part of the file-relative offsets.)
@@ -6202,6 +6655,16 @@ namespace RetroDevStudio.Formats
       }
       return buf;
     }
+
+
+
+    /// <summary>An entity record's pointer bytes to patch with its type's archetype property record offset.</summary>
+    private class EntityPropertyPatch
+    {
+      public int                    Position = 0;
+      public EntityType             Type = null;
+      public GameBinaryEntityRecord Record = null;
+    };
 
 
 
@@ -6272,6 +6735,9 @@ namespace RetroDevStudio.Formats
     {
       Errors = new List<string>();
       var exportMaps = ExportedMaps();
+      // The archetype property schema is one per project: a bad export symbol
+      // or an oversized record stops the export before any map, reported once.
+      Errors.AddRange( GetEntityPropertyErrors() );
       // The files are named by map ID: two maps with one ID would write the
       // same files. Unique IDs of 0..255 also cap the map count at 256.
       var idOwners = new Dictionary<int, Map>();
@@ -6611,7 +7077,7 @@ namespace RetroDevStudio.Formats
       sb.AppendLine( ".const MAP_MARKER_FLAGS_CLEAR_TRIGGERED          = %1111_1101" );
       sb.AppendLine( ".const MAP_MARKER_FLAGS_CLEAR_AUTO_DISABLE_GROUP = %1111_1011" );
       sb.AppendLine();
-      sb.AppendLine( "// ====== Entity record layout (9 bytes per entity) ======" );
+      sb.AppendLine( "// ====== Entity record layout (11 bytes per entity) ======" );
       sb.AppendLine( "// Byte offsets within a single entity record." );
       sb.AppendLine( "// Use MAP_ENTITY_SIZE to advance between records." );
       sb.AppendLine( ".const MAP_ENTITY_INDEX                          = $00  // per-map, post-sort, zero-based position" );
@@ -6623,7 +7089,9 @@ namespace RetroDevStudio.Formats
       sb.AppendLine( ".const MAP_ENTITY_VALUE2                         = $06" );
       sb.AppendLine( ".const MAP_ENTITY_ENABLED                        = $07" );
       sb.AppendLine( ".const MAP_ENTITY_TRIGGERED                      = $08" );
-      sb.AppendLine( ".const MAP_ENTITY_SIZE                           = $09  // bytes per entity" );
+      sb.AppendLine( ".const MAP_ENTITY_PROPS_LO                       = $09  // file-relative offset of the type's archetype property record (lo)" );
+      sb.AppendLine( ".const MAP_ENTITY_PROPS_HI                       = $0A  // (hi) - add the load address; ENTITY_PROP_* in the entity labels are the offsets into the record" );
+      sb.AppendLine( ".const MAP_ENTITY_SIZE                           = $0B  // bytes per entity" );
       return sb.ToString();
     }
 
@@ -6750,7 +7218,64 @@ namespace RetroDevStudio.Formats
         sb.AppendLine( "// " + et.Name + " -> tag $" + ( et.TagID & 0xff ).ToString( "X2" ) );
       }
 
+      AppendEntityPropertyLabelsAsm( sb );
       return sb.ToString();
+    }
+
+
+
+    /// <summary>
+    /// The archetype property section of the entity labels sidecar: the
+    /// record size and, per property in record order, its byte offset
+    /// (ENTITY_PROP_&lt;symbol&gt;) and, for a BOOL, its bit mask
+    /// (ENTITY_PROP_&lt;symbol&gt;_MASK). A property the export would reject
+    /// (GetEntityPropertyErrors) is written as a comment instead.
+    /// </summary>
+    private void AppendEntityPropertyLabelsAsm( StringBuilder sb )
+    {
+      int recordSize;
+      var fields = EntityPropertyLayout( out recordSize );
+
+      sb.AppendLine();
+      sb.AppendLine( "// ====== Entity archetype properties ======" );
+      sb.AppendLine( "// Every entity type has one property record in each map file that places" );
+      sb.AppendLine( "// it. MAP_ENTITY_PROPS_LO/HI of an entity record hold the file-relative" );
+      sb.AppendLine( "// offset of its type's record (add the map file's load address). A value:" );
+      sb.AppendLine( "//   ldy #ENTITY_PROP_<SYMBOL> : lda (ptr),y        (a word's high byte is at +1)" );
+      sb.AppendLine( "// a flag:" );
+      sb.AppendLine( "//   ldy #ENTITY_PROP_<SYMBOL> : lda (ptr),y : and #ENTITY_PROP_<SYMBOL>_MASK" );
+      sb.AppendLine( ".const ENTITY_PROPS_SIZE" + "".PadRight( 32 ) + " = $" + recordSize.ToString( "X2" ) + "  // bytes per record" );
+      if ( fields.Count == 0 )
+      {
+        sb.AppendLine( "// (no entity properties defined)" );
+        return;
+      }
+
+      var labelRegex = new System.Text.RegularExpressions.Regex( "^[A-Za-z_][A-Za-z0-9_]*$" );
+      var seen = new HashSet<string>( StringComparer.Ordinal );
+      foreach ( var field in fields )
+      {
+        var    property = field.Property;
+        string symbol   = property.ExportSymbol ?? "";
+        string kind     = ( property.Kind == EntityPropertyKind.WORD ) ? "word"
+                        : ( property.Kind == EntityPropertyKind.BOOL ) ? "flag" : "byte";
+        if ( ( symbol.Length == 0 )
+        ||   ( !labelRegex.IsMatch( symbol ) )
+        ||   ( !seen.Add( symbol ) ) )
+        {
+          sb.AppendLine( "// SKIPPED '" + property.Name + "' (" + kind + " at $" + field.Offset.ToString( "X2" )
+                       + "): export symbol '" + symbol + "' is empty, not a label or used twice" );
+          continue;
+        }
+        sb.AppendLine( ".const ENTITY_PROP_" + symbol.PadRight( 32 )
+                     + " = $" + field.Offset.ToString( "X2" )
+                     + "  // " + property.Name + " (" + kind + ")" );
+        if ( field.BitMask != 0 )
+        {
+          sb.AppendLine( ".const ENTITY_PROP_" + ( symbol + "_MASK" ).PadRight( 32 )
+                       + " = %" + Convert.ToString( field.BitMask, 2 ).PadLeft( 8, '0' ) );
+        }
+      }
     }
 
 
