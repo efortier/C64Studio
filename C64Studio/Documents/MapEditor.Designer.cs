@@ -667,6 +667,7 @@
             pictureEditor.MouseDown += pictureEditor_MouseDown;
             pictureEditor.MouseMove += pictureEditor_MouseMove;
             pictureEditor.MouseUp += pictureEditor_MouseUp;
+            pictureEditor.MouseLeave += pictureEditor_MouseLeave;
             // 
             // tabMarkers
             // 

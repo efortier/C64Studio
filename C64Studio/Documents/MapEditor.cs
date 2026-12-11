@@ -577,6 +577,61 @@ namespace RetroDevStudio.Documents
     // group drag in flight (single-marker drags keep the existing path).
     private Dictionary<Formats.MapProject.Marker, System.Drawing.Point> m_MarkerDragOrigins = null;
 
+    // ---- Resizing the ONE selected marker by dragging its sides ----
+    // With exactly one marker selected, each side of its highlight is a grip:
+    // hovering it shows the matching sizing cursor, a plain left press grabs
+    // it, and dragging moves that side in whole grid squares (a corner moves
+    // two sides at once). The grip is a band of SCREEN pixels around the side,
+    // the same width at every zoom level: MarkerEdgeGripOutsidePixels outside
+    // the footprint plus up to MarkerEdgeGripInsidePixels inside it.
+    private const int                   MarkerEdgeGripOutsidePixels = 4;
+    private const int                   MarkerEdgeGripInsidePixels = 4;
+
+    [Flags]
+    private enum MarkerEdges
+    {
+      None   = 0,
+      Left   = 1,
+      Right  = 2,
+      Top    = 4,
+      Bottom = 8
+    }
+
+    // Armed: a grip was pressed and nothing has changed yet - no undo step,
+    // the document untouched. Resizing: the footprint changed at least once,
+    // so the gesture's ONE undo snapshot has been taken. Abandoned: the marker
+    // stopped being resizable in the middle of the hold (Escape, an undo, a
+    // tool or map switch); the gesture does nothing anymore but still owns
+    // the mouse until the button is released, so the rest of the hold cannot
+    // leak into whatever tool is active by then.
+    private enum MarkerEdgeResizePhase { Armed, Resizing, Abandoned }
+
+    // One edge-resize gesture, from the press on a grip to the release. The
+    // footprint is always worked out from the press-time state plus the whole
+    // grid squares travelled since (never incrementally), so it cannot drift.
+    private class MarkerEdgeResize
+    {
+      public Formats.MapProject.Marker  Marker = null;
+      public MarkerEdges                Edges = MarkerEdges.None;
+      public MarkerEdgeResizePhase      Phase = MarkerEdgeResizePhase.Armed;
+      // Client pixel of the press: tells a click on the grip from a drag.
+      public System.Drawing.Point       PressClient;
+      // Absolute map pixel of the press (scroll and zoom independent).
+      public System.Drawing.Point       PressMapPixel;
+      // The marker's footprint in cells at the press.
+      public System.Drawing.Rectangle   OriginCells;
+    }
+    // Null = no edge resize in flight.
+    private MarkerEdgeResize            m_MarkerEdgeResize = null;
+
+    // The mouse over the map canvas as its last event reported it: where it
+    // is in client pixels (null while it is outside) and which buttons are
+    // down. The grip cursor is worked out from these, so it can be refreshed
+    // when the picture changes under a mouse that did not move (an undo, a
+    // scroll, a zoom, a selection change from the keyboard).
+    private System.Drawing.Point?       m_MapCanvasMousePos = null;
+    private MouseButtons                m_MapCanvasMouseButtons = MouseButtons.None;
+
     // Armed marker paste ("click to place", Ctrl+V in MARKER mode). Each entry
     // is a freshly deserialized Marker whose X/Y hold the RELATIVE offset from
     // the copied set's bounding-box top-left; the click supplies the anchor.
@@ -2642,6 +2697,12 @@ namespace RetroDevStudio.Documents
                               sourceWidth, sourceHeight, targetWidth, targetHeight,
                               targetMaxX, targetMaxY );
       }
+
+      // What is under the mouse may just have changed without the mouse
+      // moving - an undo, a scroll, a zoom, a selection change from the
+      // keyboard. All of those repaint the canvas, so this is the one place
+      // that keeps the marker grip cursor in step with the picture.
+      RefreshMarkerEdgeCursor();
     }
 
 
@@ -4199,10 +4260,22 @@ namespace RetroDevStudio.Documents
     private void pictureEditor_MouseDown( object sender, MouseEventArgs e )
     {
       pictureEditor.Focus();
+      m_MapCanvasMousePos = new System.Drawing.Point( e.X, e.Y );
+      m_MapCanvasMouseButtons |= e.Button;
       // The "Move to layer" popup is a press-only gesture - see
       // TryShowMoveToLayerMenu for why it cannot live in HandleMouseOnEditor.
       if ( ( e.Button == MouseButtons.Right )
       &&   ( TryShowMoveToLayerMenu( e.X, e.Y ) ) )
+      {
+        return;
+      }
+      // A plain left press on a side of the selected marker grabs that side.
+      // Decided here and not in HandleMouseOnEditor: the grip reaches a few
+      // pixels OUTSIDE the footprint, and for a marker in column or row 0
+      // that is left of / above the map origin, where HandleMouseOnEditor
+      // gives up before any tool sees the press.
+      if ( ( e.Button == MouseButtons.Left )
+      &&   ( TryBeginMarkerEdgeResize( e.X, e.Y, ModifierKeys ) ) )
       {
         return;
       }
@@ -4215,8 +4288,17 @@ namespace RetroDevStudio.Documents
 
     private void pictureEditor_MouseUp( object sender, MouseEventArgs e )
     {
+      m_MapCanvasMousePos = new System.Drawing.Point( e.X, e.Y );
+      m_MapCanvasMouseButtons &= ~e.Button;
       if ( e.Button != MouseButtons.Left )
       {
+        return;
+      }
+      // An edge resize owns the mouse from its press to this release - the
+      // release belongs to it alone, whatever got armed in the meantime.
+      if ( m_MarkerEdgeResize != null )
+      {
+        FinishMarkerEdgeResize( e.X, e.Y );
         return;
       }
       // Armed one-shot placements commit on the RELEASE, not the press: a
@@ -4309,6 +4391,9 @@ namespace RetroDevStudio.Documents
       m_SpriteDragLastPx = new System.Drawing.Point( -1, -1 );
       m_SpriteDragOrigins = null;
       m_SpriteDragLinkedMarkers = null;
+      // The button is up again: a marker this very click selected, or one
+      // that was just moved, may have a side right under the mouse now.
+      RefreshMarkerEdgeCursor();
     }
 
 
@@ -7536,12 +7621,42 @@ namespace RetroDevStudio.Documents
 
     private void pictureEditor_MouseMove( object sender, MouseEventArgs e )
     {
+      m_MapCanvasMousePos = new System.Drawing.Point( e.X, e.Y );
+      m_MapCanvasMouseButtons = e.Button;
+      if ( m_MarkerEdgeResize != null )
+      {
+        // An edge resize owns the mouse while the button it was started with
+        // is held. e.Button is the state reported with THIS event; the focus
+        // filter below is not asked, since the gesture only exists because
+        // this canvas took the press.
+        if ( ( e.Button & MouseButtons.Left ) != 0 )
+        {
+          UpdateMarkerEdgeResize( e.X, e.Y );
+          return;
+        }
+        // The release never arrived (the capture was lost): the gesture is
+        // over and this is a plain hover again.
+        m_MarkerEdgeResize = null;
+      }
       MouseButtons    buttons = e.Button;
       if ( !pictureEditor.Focused )
       {
         buttons = 0;
       }
       HandleMouseOnEditor( e.X, e.Y, buttons );
+      RefreshMarkerEdgeCursor();
+    }
+
+
+
+    private void pictureEditor_MouseLeave( object sender, EventArgs e )
+    {
+      // Nothing is hovered anymore: a grip cursor left behind must not be
+      // what greets the mouse when it comes back in. (Windows only reports
+      // the mouse as gone once no button holds it captured.)
+      m_MapCanvasMousePos = null;
+      m_MapCanvasMouseButtons = MouseButtons.None;
+      RefreshMarkerEdgeCursor();
     }
 
 
@@ -17147,7 +17262,8 @@ namespace RetroDevStudio.Documents
         + "  Add        Shift + click an empty cell\r\n"
         + "  Select     Click the marker\r\n"
         + "  Move       Click and drag the marker (on or off the map)\r\n"
-        + "  Resize     Shift + drag the marker, or Width/Height +/- in the Markers panel\r\n"
+        + "  Resize     Select the marker, then drag one of its sides or corners (whole grid squares)\r\n"
+        + "             Also: Shift + drag the marker, or Width/Height +/- in the Markers panel\r\n"
         + "  Navigate   Select a marker, then the left/right arrows on the marker toolbar follow its link\r\n"
         + "  Delete     Select the marker, then press Delete\r\n"
         + "  Deselect   Click an empty cell, or press Escape\r\n"
@@ -22814,6 +22930,533 @@ namespace RetroDevStudio.Documents
     {
       ResizeSelectedMarker( 0, -1 );
     }
+
+
+
+    // ===================== Marker edge resize =====================
+    // Dragging a side of the ONE selected marker - see m_MarkerEdgeResize for
+    // the gesture. Hovering changes nothing but the cursor: no undo step, no
+    // SetModified. A whole drag is one undo step.
+
+    /// <summary>
+    /// The marker whose sides can be dragged right now, or null: the single
+    /// selected marker in MARKER mode, provided it is a live, visible marker
+    /// of an editable map (not a read-only revision) and no armed placement
+    /// or paste is waiting for the next click. Null during a multi-selection
+    /// (m_SelectedMarker is null then) and for a stale reference left behind
+    /// by an undo (which replaces the map's marker instances).
+    /// The fog-of-war preview is NOT in the way: it only repurposes the right
+    /// button, and the other left-button marker gestures work under it too.
+    /// </summary>
+    private Formats.MapProject.Marker EdgeResizableMarker()
+    {
+      if ( ( !IsMapEditable )
+      ||   ( m_ToolMode != ToolMode.MARKER )
+      ||   ( m_SelectedMarker == null )
+      ||   ( m_SelectedMarkers.Count != 1 )
+      ||   ( m_PendingSpritePlacementAnimID.HasValue )
+      ||   ( m_FloatingSprites != null )
+      ||   ( m_FloatingMarkers != null )
+      ||   ( m_FloatingSelection != null )
+      ||   ( !m_CurrentMap.Markers.Contains( m_SelectedMarker ) )
+      ||   ( !IsOnVisibleLayer( m_SelectedMarker ) ) )
+      {
+        return null;
+      }
+      return m_SelectedMarker;
+    }
+
+
+
+    /// <summary>
+    /// The client-pixel rectangle the map canvas shows marker M's footprint
+    /// in: left/top inclusive, right/bottom exclusive. NOT clamped to the
+    /// canvas - a side scrolled out of view keeps its true position, so it is
+    /// never mistaken for the canvas border. Same source-to-target mapping as
+    /// the selection highlight (ScaleCoordCeil), which is also the inverse of
+    /// the mouse-to-cell conversion: a client pixel lies inside the rectangle
+    /// when a click on it lands on one of the marker's cells - at any zoom
+    /// level and scroll position.
+    /// </summary>
+    private bool TryGetMarkerClientRect( Formats.MapProject.Marker M, out System.Drawing.Rectangle ClientRect )
+    {
+      ClientRect = System.Drawing.Rectangle.Empty;
+      if ( ( m_CurrentMap == null )
+      ||   ( M == null )
+      ||   ( pictureEditor.ClientRectangle.Width <= 0 )
+      ||   ( pictureEditor.ClientRectangle.Height <= 0 )
+      ||   ( pictureEditor.DisplayPage.Width == 0 )
+      ||   ( pictureEditor.DisplayPage.Height == 0 ) )
+      {
+        return false;
+      }
+      int sourceWidth  = pictureEditor.DisplayPage.Width;
+      int sourceHeight = pictureEditor.DisplayPage.Height;
+      int targetWidth  = pictureEditor.ClientRectangle.Width;
+      int targetHeight = pictureEditor.ClientRectangle.Height;
+      int cellWidth    = m_CurrentMap.TileSpacingX * 8;
+      int cellHeight   = m_CurrentMap.TileSpacingY * 8;
+      GetMapRenderOffsets( out int renderOffsetX, out int renderOffsetY );
+
+      int sourceLeft   = renderOffsetX + ( M.X - m_CurEditorOffsetX ) * cellWidth;
+      int sourceTop    = renderOffsetY + ( M.Y - m_CurEditorOffsetY ) * cellHeight;
+      int sourceRight  = sourceLeft + Math.Max( 1, M.Width ) * cellWidth;
+      int sourceBottom = sourceTop + Math.Max( 1, M.Height ) * cellHeight;
+
+      ClientRect = System.Drawing.Rectangle.FromLTRB(
+        ScaleCoordCeil( sourceLeft, sourceWidth, targetWidth ),
+        ScaleCoordCeil( sourceTop, sourceHeight, targetHeight ),
+        ScaleCoordCeil( sourceRight, sourceWidth, targetWidth ),
+        ScaleCoordCeil( sourceBottom, sourceHeight, targetHeight ) );
+      return true;
+    }
+
+
+
+    /// <summary>
+    /// Which sides of marker M the client position grabs - None when it is
+    /// not on a grip, two sides on a corner. The grip is measured in SCREEN
+    /// pixels around the footprint's on-screen rectangle, so it is the same
+    /// width whatever the zoom: MarkerEdgeGripOutsidePixels outside the
+    /// footprint and MarkerEdgeGripInsidePixels inside it.
+    /// </summary>
+    private MarkerEdges MarkerEdgesAt( Formats.MapProject.Marker M, int ClientX, int ClientY )
+    {
+      if ( !TryGetMarkerClientRect( M, out var rect ) )
+      {
+        return MarkerEdges.None;
+      }
+      int outside = MarkerEdgeGripOutsidePixels;
+      if ( ( ClientX < rect.Left - outside )
+      ||   ( ClientX >= rect.Right + outside )
+      ||   ( ClientY < rect.Top - outside )
+      ||   ( ClientY >= rect.Bottom + outside ) )
+      {
+        return MarkerEdges.None;
+      }
+      // Inside the footprint the grip takes at most a quarter of its size, so
+      // that even a 1x1 marker at the smallest zoom keeps a middle to be
+      // moved by.
+      int insideX = Math.Min( MarkerEdgeGripInsidePixels, rect.Width / 4 );
+      int insideY = Math.Min( MarkerEdgeGripInsidePixels, rect.Height / 4 );
+
+      // Only a side that is on screen can be grabbed: the footprint of a
+      // marker scrolled half out of view ends somewhere beyond the canvas.
+      var  canvas = pictureEditor.ClientRectangle;
+      bool leftOnScreen   = ( rect.Left >= 0 ) && ( rect.Left < canvas.Width );
+      bool rightOnScreen  = ( rect.Right > 0 ) && ( rect.Right <= canvas.Width );
+      bool topOnScreen    = ( rect.Top >= 0 ) && ( rect.Top < canvas.Height );
+      bool bottomOnScreen = ( rect.Bottom > 0 ) && ( rect.Bottom <= canvas.Height );
+
+      var edges = MarkerEdges.None;
+      if ( ( leftOnScreen )
+      &&   ( ClientX < rect.Left + insideX ) )
+      {
+        edges |= MarkerEdges.Left;
+      }
+      else if ( ( rightOnScreen )
+      &&        ( ClientX >= rect.Right - insideX ) )
+      {
+        edges |= MarkerEdges.Right;
+      }
+      if ( ( topOnScreen )
+      &&   ( ClientY < rect.Top + insideY ) )
+      {
+        edges |= MarkerEdges.Top;
+      }
+      else if ( ( bottomOnScreen )
+      &&        ( ClientY >= rect.Bottom - insideY ) )
+      {
+        edges |= MarkerEdges.Bottom;
+      }
+      return edges;
+    }
+
+
+
+    /// <summary>The sizing cursor of a grabbed side or corner; null for None.</summary>
+    private static System.Windows.Forms.Cursor CursorOfMarkerEdges( MarkerEdges Edges )
+    {
+      switch ( Edges )
+      {
+        case MarkerEdges.Left:
+        case MarkerEdges.Right:
+          return Cursors.SizeWE;
+        case MarkerEdges.Top:
+        case MarkerEdges.Bottom:
+          return Cursors.SizeNS;
+        case MarkerEdges.Left | MarkerEdges.Top:
+        case MarkerEdges.Right | MarkerEdges.Bottom:
+          return Cursors.SizeNWSE;
+        case MarkerEdges.Right | MarkerEdges.Top:
+        case MarkerEdges.Left | MarkerEdges.Bottom:
+          return Cursors.SizeNESW;
+      }
+      return null;
+    }
+
+
+
+    private static bool IsMarkerEdgeCursor( System.Windows.Forms.Cursor Shown )
+    {
+      return ( Shown == Cursors.SizeWE )
+          || ( Shown == Cursors.SizeNS )
+          || ( Shown == Cursors.SizeNWSE )
+          || ( Shown == Cursors.SizeNESW );
+    }
+
+
+
+    /// <summary>
+    /// The sizing cursor a mouse at CanvasPos (client pixels of the map
+    /// canvas; null = not over it) should show with these modifier keys and
+    /// mouse buttons held, or null when a press there would not grab a side
+    /// of a resizable marker. Shift and Ctrl give the press another meaning
+    /// (see TryBeginMarkerEdgeResize), and a button that is already down
+    /// belongs to another gesture - a marker being MOVED passes under the
+    /// mouse grip first - so with any of those the cursor must not promise a
+    /// grab.
+    /// </summary>
+    private System.Windows.Forms.Cursor MarkerEdgeCursorAt( System.Drawing.Point? CanvasPos, Keys Modifiers, MouseButtons Held )
+    {
+      if ( ( !CanvasPos.HasValue )
+      ||   ( !pictureEditor.ClientRectangle.Contains( CanvasPos.Value ) )
+      ||   ( ( Modifiers & ( Keys.Shift | Keys.Control ) ) != Keys.None )
+      ||   ( Held != MouseButtons.None ) )
+      {
+        return null;
+      }
+      var marker = EdgeResizableMarker();
+      if ( marker == null )
+      {
+        return null;
+      }
+      return CursorOfMarkerEdges( MarkerEdgesAt( marker, CanvasPos.Value.X, CanvasPos.Value.Y ) );
+    }
+
+
+
+    /// <summary>
+    /// Shows the sizing cursor while the mouse is over a grip of the selected
+    /// marker and takes it away again when it is not. Worked out from the
+    /// last known state of the mouse (m_MapCanvasMousePos and
+    /// m_MapCanvasMouseButtons), so it can run after anything that changed
+    /// the picture - not only after a mouse move.
+    /// Changes the cursor and nothing else: a hover never touches the map.
+    /// </summary>
+    private void RefreshMarkerEdgeCursor()
+    {
+      if ( m_MarkerEdgeResize != null )
+      {
+        // Pinned for the whole hold: the grabbed side snaps to the grid, so
+        // the mouse is rarely exactly on it.
+        return;
+      }
+      var wanted = MarkerEdgeCursorAt( m_MapCanvasMousePos, ModifierKeys, m_MapCanvasMouseButtons );
+      if ( wanted != null )
+      {
+        if ( pictureEditor.Cursor != wanted )
+        {
+          pictureEditor.Cursor = wanted;
+        }
+      }
+      else if ( IsMarkerEdgeCursor( pictureEditor.Cursor ) )
+      {
+        // Only ever take back a cursor of our own: the cross of an armed
+        // paste or placement belongs to that gesture.
+        pictureEditor.Cursor = Cursors.Default;
+      }
+    }
+
+
+
+    /// <summary>
+    /// A left press on the map canvas with these modifier keys held: grabs
+    /// the side (or corner) of the selected marker that is under the mouse.
+    /// Returns true when it did - the press is consumed then. Shift and Ctrl
+    /// keep their own meaning (Shift places a marker or starts the corner
+    /// resize of the marker under the mouse, Ctrl toggles the
+    /// multi-selection), so a press with either held is never a grab.
+    /// Nothing is changed by the press itself: the undo step is taken when
+    /// the footprint first changes (UpdateMarkerEdgeResize).
+    /// </summary>
+    private bool TryBeginMarkerEdgeResize( int ClientX, int ClientY, Keys Modifiers )
+    {
+      if ( ( Modifiers & ( Keys.Shift | Keys.Control ) ) != Keys.None )
+      {
+        return false;
+      }
+      var marker = EdgeResizableMarker();
+      if ( marker == null )
+      {
+        return false;
+      }
+      var edges = MarkerEdgesAt( marker, ClientX, ClientY );
+      if ( ( edges == MarkerEdges.None )
+      ||   ( !TryClientToAbsoluteMapPixel( ClientX, ClientY, out int pressPxX, out int pressPxY ) ) )
+      {
+        return false;
+      }
+      m_MarkerEdgeResize = new MarkerEdgeResize()
+      {
+        Marker        = marker,
+        Edges         = edges,
+        PressClient   = new System.Drawing.Point( ClientX, ClientY ),
+        PressMapPixel = new System.Drawing.Point( pressPxX, pressPxY ),
+        OriginCells   = new System.Drawing.Rectangle( marker.X, marker.Y, Math.Max( 1, marker.Width ), Math.Max( 1, marker.Height ) )
+      };
+      // Like every other press that does not arm a sprite, it drops the
+      // sprite selection (the Delete key acts on sprites first).
+      if ( m_SelectedSprites.Count > 0 )
+      {
+        SelectSprite( null );
+      }
+      pictureEditor.Cursor = CursorOfMarkerEdges( edges );
+      return true;
+    }
+
+
+
+    /// <summary>
+    /// A mouse move with the button still held: the grabbed sides follow the
+    /// mouse in whole grid squares. The first move that actually changes the
+    /// footprint takes the gesture's ONE undo snapshot; moves that change
+    /// nothing do nothing (no undo step, no SetModified).
+    /// </summary>
+    private void UpdateMarkerEdgeResize( int ClientX, int ClientY )
+    {
+      var gesture = m_MarkerEdgeResize;
+      if ( gesture.Phase == MarkerEdgeResizePhase.Abandoned )
+      {
+        return;
+      }
+      if ( !ReferenceEquals( EdgeResizableMarker(), gesture.Marker ) )
+      {
+        // Escape, a tool or map switch, an undo (it replaces the marker
+        // instances) in the middle of the hold: the marker is no longer ours
+        // to resize. What was resized so far stays, and so does its undo
+        // step. The gesture keeps the mouse until the button is released.
+        gesture.Phase = MarkerEdgeResizePhase.Abandoned;
+        pictureEditor.Cursor = Cursors.Default;
+        return;
+      }
+
+      // The mouse is captured while the button is held, so it can be outside
+      // the canvas: follow it only as far as the visible part of the map,
+      // never into cells the user cannot see.
+      var canvas = pictureEditor.ClientRectangle;
+      int clientX = Math.Max( 0, Math.Min( ClientX, canvas.Width - 1 ) );
+      int clientY = Math.Max( 0, Math.Min( ClientY, canvas.Height - 1 ) );
+      if ( !TryClientToAbsoluteMapPixel( clientX, clientY, out int pxX, out int pxY ) )
+      {
+        return;
+      }
+
+      // Whole grid squares travelled since the press, to the nearest one. A
+      // grid square is one tile cell. Both positions are absolute MAP pixels,
+      // so the zoom level and the scroll position are already out of the
+      // picture. FloorDiv, because the distance is negative left of / above
+      // the press ('/' would round those toward zero).
+      int cellWidth  = m_CurrentMap.TileSpacingX * 8;
+      int cellHeight = m_CurrentMap.TileSpacingY * 8;
+      int deltaX = FloorDiv( pxX - gesture.PressMapPixel.X + cellWidth / 2, cellWidth );
+      int deltaY = FloorDiv( pxY - gesture.PressMapPixel.Y + cellHeight / 2, cellHeight );
+
+      var marker = gesture.Marker;
+      var target = MarkerFootprintAfterEdgeDrag( gesture, deltaX, deltaY );
+      if ( ( target.X == marker.X )
+      &&   ( target.Y == marker.Y )
+      &&   ( target.Width == Math.Max( 1, marker.Width ) )
+      &&   ( target.Height == Math.Max( 1, marker.Height ) ) )
+      {
+        return;
+      }
+
+      if ( gesture.Phase == MarkerEdgeResizePhase.Armed )
+      {
+        // The first real change of this drag. ONE snapshot covers all of it:
+        // a single Ctrl+Z brings the marker back to how it was grabbed.
+        DocumentInfo.UndoManager.AddUndoTask( new Undo.UndoMapMarkersChange( this, m_CurrentMap ) );
+        gesture.Phase = MarkerEdgeResizePhase.Resizing;
+      }
+      marker.X = target.X;
+      marker.Y = target.Y;
+      marker.Width = target.Width;
+      marker.Height = target.Height;
+      SetModified();
+      RedrawMap();
+      pictureEditor.Invalidate();
+      // Dragging the left or top side moves the marker's anchor.
+      UpdateMarkerOutOfBoundsLabel();
+    }
+
+
+
+    /// <summary>
+    /// The footprint (in cells) of the gesture's marker once its grabbed
+    /// sides have been dragged (DeltaX, DeltaY) grid squares. Always worked
+    /// out from the footprint at the press, never from the previous mouse
+    /// position, so it cannot drift. The sides that were not grabbed stay
+    /// where they are.
+    ///
+    /// The rules are the ones the other ways of resizing a marker follow
+    /// (ResizeSelectedMarker, the Shift+drag resize): at least 1x1; growing
+    /// only while the whole footprint stays on the map, so a marker that is
+    /// not entirely on the map can only shrink; never over another marker of
+    /// the same layer; shrinking is always allowed. A side that would break a
+    /// rule stops at the last position that does not, instead of refusing to
+    /// move at all.
+    /// </summary>
+    private System.Drawing.Rectangle MarkerFootprintAfterEdgeDrag( MarkerEdgeResize Gesture, int DeltaX, int DeltaY )
+    {
+      var  origin    = Gesture.OriginCells;
+      int  mapWidth  = m_CurrentMap.Tiles.Width;
+      int  mapHeight = m_CurrentMap.Tiles.Height;
+      bool onMap     = ( origin.Left >= 0 )
+                    && ( origin.Top >= 0 )
+                    && ( origin.Right <= mapWidth )
+                    && ( origin.Bottom <= mapHeight );
+
+      // Where each grabbed side wants to be, kept within its limits. Outward
+      // the limit is the map border - or the side's own position when the
+      // footprint is not entirely on the map. Inward it is one cell short of
+      // the opposite side; the anchor (left/top) also has to stay a byte.
+      // Max( low, Min( value, high ) ): should a limit pair ever be crossed,
+      // the side stays where it is.
+      int wantedLeft   = origin.Left;
+      int wantedTop    = origin.Top;
+      int wantedRight  = origin.Right;
+      int wantedBottom = origin.Bottom;
+      if ( ( Gesture.Edges & MarkerEdges.Left ) != 0 )
+      {
+        int low  = onMap ? 0 : origin.Left;
+        int high = Math.Max( origin.Left, Math.Min( origin.Right - 1, 255 ) );
+        wantedLeft = Math.Max( low, Math.Min( origin.Left + DeltaX, high ) );
+      }
+      if ( ( Gesture.Edges & MarkerEdges.Right ) != 0 )
+      {
+        int low  = origin.Left + 1;
+        int high = onMap ? mapWidth : origin.Right;
+        wantedRight = Math.Max( low, Math.Min( origin.Right + DeltaX, high ) );
+      }
+      if ( ( Gesture.Edges & MarkerEdges.Top ) != 0 )
+      {
+        int low  = onMap ? 0 : origin.Top;
+        int high = Math.Max( origin.Top, Math.Min( origin.Bottom - 1, 255 ) );
+        wantedTop = Math.Max( low, Math.Min( origin.Top + DeltaY, high ) );
+      }
+      if ( ( Gesture.Edges & MarkerEdges.Bottom ) != 0 )
+      {
+        int low  = origin.Top + 1;
+        int high = onMap ? mapHeight : origin.Bottom;
+        wantedBottom = Math.Max( low, Math.Min( origin.Bottom + DeltaY, high ) );
+      }
+
+      // A side moving INWARD goes straight to where it wants to be: shrinking
+      // can never put the footprint on another marker, and on a corner it may
+      // be what makes room for the other side.
+      int left   = Math.Max( origin.Left, wantedLeft );
+      int top    = Math.Max( origin.Top, wantedTop );
+      int right  = Math.Min( origin.Right, wantedRight );
+      int bottom = Math.Min( origin.Bottom, wantedBottom );
+
+      // A side moving OUTWARD is walked there one cell at a time and stops in
+      // front of the first step that would put the footprint on another
+      // marker of the layer. Horizontal first; the vertical side then moves
+      // with the width already settled.
+      System.Func<int, int, int, int, bool> collides = ( int l, int t, int r, int b ) =>
+        MarkerFootprintOverlaps( l, t, r - l, b - t, Gesture.Marker.LayerIndex, Gesture.Marker );
+
+      while ( ( left > wantedLeft )
+      &&      ( !collides( left - 1, top, right, bottom ) ) )
+      {
+        --left;
+      }
+      while ( ( right < wantedRight )
+      &&      ( !collides( left, top, right + 1, bottom ) ) )
+      {
+        ++right;
+      }
+      while ( ( top > wantedTop )
+      &&      ( !collides( left, top - 1, right, bottom ) ) )
+      {
+        --top;
+      }
+      while ( ( bottom < wantedBottom )
+      &&      ( !collides( left, top, right, bottom + 1 ) ) )
+      {
+        ++bottom;
+      }
+      return System.Drawing.Rectangle.FromLTRB( left, top, right, bottom );
+    }
+
+
+
+    /// <summary>
+    /// The release that ends an edge-resize gesture. A drag has already done
+    /// its work. A press released on the spot was a click, not a drag, and a
+    /// click on a grip does what a click there has always done: the grip
+    /// covers a few pixels of whatever lies next to the marker, and those
+    /// have to stay clickable.
+    /// </summary>
+    private void FinishMarkerEdgeResize( int ClientX, int ClientY )
+    {
+      var gesture = m_MarkerEdgeResize;
+      m_MarkerEdgeResize = null;
+      // Only while the marker is still the one that can be resized: after an
+      // Escape or a tool switch in the middle of the hold, the release must
+      // not select anything.
+      if ( ( gesture.Phase == MarkerEdgeResizePhase.Armed )
+      &&   ( ReferenceEquals( EdgeResizableMarker(), gesture.Marker ) ) )
+      {
+        var dragSize = SystemInformation.DragSize;
+        if ( ( Math.Abs( ClientX - gesture.PressClient.X ) <= dragSize.Width / 2 )
+        &&   ( Math.Abs( ClientY - gesture.PressClient.Y ) <= dragSize.Height / 2 ) )
+        {
+          ClickThroughMarkerEdgeGrip( gesture );
+        }
+      }
+      RefreshMarkerEdgeCursor();
+    }
+
+
+
+    /// <summary>
+    /// A click (press and release on the spot) on a grip: select the marker
+    /// under the mouse, or the sprite there, or nothing - what the same click
+    /// does anywhere else on the map with the marker tool. A selection
+    /// change, so no undo step and no SetModified.
+    /// </summary>
+    private void ClickThroughMarkerEdgeGrip( MarkerEdgeResize Gesture )
+    {
+      if ( m_CurrentMap == null )
+      {
+        return;
+      }
+      int cellX = FloorDiv( FloorDiv( Gesture.PressMapPixel.X, 8 ), m_CurrentMap.TileSpacingX );
+      int cellY = FloorDiv( FloorDiv( Gesture.PressMapPixel.Y, 8 ), m_CurrentMap.TileSpacingY );
+      if ( ( cellX < 0 )
+      ||   ( cellY < 0 ) )
+      {
+        // Left of / above the map origin a click has no effect at all.
+        return;
+      }
+      var markerUnder = MarkerHitAt( cellX, cellY );
+      if ( markerUnder == null )
+      {
+        // No marker there: a sprite takes the click and leaves the marker
+        // selection alone.
+        var spriteUnder = HitTestSprite( Gesture.PressMapPixel.X, Gesture.PressMapPixel.Y );
+        if ( spriteUnder != null )
+        {
+          SelectSprite( spriteUnder );
+          return;
+        }
+      }
+      SelectMarker( markerUnder );
+    }
+
+    // ================= end marker edge resize =================
 
 
 
